@@ -252,6 +252,8 @@
       firstAt: null,
       lastAt: null,
       lastResult: null,
+      bookmarked: false,        // ★ 찜 (SRS 와 무관, 기존 기록에는 없으면 false 로 채움)
+      copyPracticeCount: 0,     // ⌨️ 키보드로 따라 치기 완료 횟수 (기존 기록에는 없으면 0)
       updatedAt: 0
     };
   }
@@ -271,8 +273,145 @@
     out.firstAt = Number(raw.firstAt) || null;
     out.lastAt = Number(raw.lastAt) || null;
     out.lastResult = OUTCOMES.indexOf(raw.lastResult) >= 0 ? raw.lastResult : null;
+    out.bookmarked = raw.bookmarked === true;
+    out.copyPracticeCount = Math.max(0, parseInt(raw.copyPracticeCount, 10) || 0);
     out.updatedAt = Number(raw.updatedAt) || 0;
     return out;
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  Bookmark / copy-practice counters (SRS 와 독립적인 보조 기록)
+   * ------------------------------------------------------------------ */
+  function setBookmark(rec, on, nowMs) {
+    var now = nowMs == null ? Date.now() : nowMs;
+    var out = normalizeRec(rec);
+    out.bookmarked = !!on;
+    out.updatedAt = now;
+    return out;
+  }
+
+  function toggleBookmark(rec, nowMs) {
+    var prev = normalizeRec(rec);
+    return setBookmark(prev, !prev.bookmarked, nowMs);
+  }
+
+  /** 따라 치기 1회 완료 기록. SRS 필드(stage/stability 등)는 건드리지 않는다. */
+  function bumpCopyPractice(rec, nowMs) {
+    var now = nowMs == null ? Date.now() : nowMs;
+    var out = normalizeRec(rec);
+    out.copyPracticeCount = (out.copyPracticeCount || 0) + 1;
+    out.updatedAt = now;
+    return out;
+  }
+
+  function countBookmarks(state) {
+    var n = 0;
+    var items = state && state.items ? state.items : {};
+    Object.keys(items).forEach(function (k) {
+      var r = items[k];
+      if (r && r.bookmarked === true) n++;
+    });
+    return n;
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  Keyboard copy-practice (글자 단위 실시간 하이라이트)
+   * ------------------------------------------------------------------ */
+  /**
+   * 글자별 상태 배열 (참조 문장과 같은 길이).
+   *   'ok'   — 입력한 글자가 정답과 일치 (대소문자 무시)
+   *   'bad'  — 입력했지만 정답과 다름
+   *   'todo' — 아직 안 친 글자
+   */
+  function copyCharStates(ref, typed) {
+    ref = String(ref == null ? '' : ref);
+    typed = String(typed == null ? '' : typed);
+    var out = [];
+    for (var i = 0; i < ref.length; i++) {
+      if (i >= typed.length) out.push('todo');
+      else out.push(typed.charAt(i).toLowerCase() === ref.charAt(i).toLowerCase() ? 'ok' : 'bad');
+    }
+    return out;
+  }
+
+  /** 따라 치기 완료 여부 — 대소문자·앞뒤 공백 무시, 글자(구두점 포함)는 정확히 일치해야 함. */
+  function isCopyMatch(ref, typed) {
+    var a = String(ref == null ? '' : ref).trim().toLowerCase();
+    var b = String(typed == null ? '' : typed).trim().toLowerCase();
+    return a.length > 0 && a === b;
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  끊어 읽기 — 규칙 기반 의미 덩어리(청크) 분리기
+   * ------------------------------------------------------------------ */
+  var CHUNK_PREP = toSet('in on at to for of with from by about into during between through without among across against along around behind below beneath beside beyond despite except inside onto outside over past per throughout toward towards under underneath unlike upon within via like');
+  var CHUNK_CONJ = toSet('that which who whom whose because although though before after when while whereas unless until since if whether where as so but and or yet nor however therefore moreover meanwhile than');
+  var CHUNK_AUX = toSet('is are was were be been being am has have had do does did will would shall should can could may might must');
+  var CHUNK_DET = toSet('the a an this these those my our your his her its their some many most all each every no any both several few much another other such');
+  var CHUNK_NO_BREAK_TO = toSet('due according related used close prior next opposed compared owing thanks back up down out over off add addition');
+  var CHUNK_NO_BREAK_AS = toSet('long well soon much early');
+
+  function toSet(words) {
+    var o = {};
+    words.split(' ').forEach(function (w) { if (w) o[w] = true; });
+    return o;
+  }
+  function chunkNorm(w) { return String(w || '').toLowerCase().replace(/[^a-z']/g, ''); }
+
+  /**
+   * 영어 문장을 의미 덩어리(2~5단어 안팎)로 나눈다.
+   * - 접속사·관계사·전치사·조동사·관사(앞 덩어리가 3단어 이상일 때) 앞에서 후보를 잡고,
+   * - 쉼표 뒤도 후보로 두되, DP 로 「1단어 조각·연속 슬래시 없음, 5단어 초과 최소화」가 되게 고른다.
+   * 반환: 청크 문자열 배열 (슬래시 없음). 문장을 그대로 이어붙이면 원문과 같다.
+   */
+  function chunkSentence(text) {
+    var raw = String(text == null ? '' : text).trim();
+    var words = raw.split(/\s+/).filter(Boolean);
+    var n = words.length;
+    if (n < 4) return raw ? [raw] : [];
+    var cands = {};
+    for (var i = 1; i < n; i++) {
+      var w = chunkNorm(words[i]);
+      var pw = chunkNorm(words[i - 1]);
+      var prevComma = /,$/.test(words[i - 1]);
+      var startable = i >= 3 && !CHUNK_PREP[pw] && !CHUNK_CONJ[pw] && !CHUNK_DET[pw];
+      if (w === 'to' && CHUNK_NO_BREAK_TO[pw]) { /* due to / used to … 한 덩어리 */ }
+      else if (w === 'as' && CHUNK_NO_BREAK_AS[pw]) { /* as long as / as well as */ }
+      else if (CHUNK_PREP[w] || CHUNK_CONJ[w]) cands[i] = true;
+      else if ((CHUNK_AUX[w] || CHUNK_DET[w]) && startable && !(CHUNK_AUX[w] && CHUNK_AUX[pw])) cands[i] = true;
+      if (prevComma && i >= 2) cands[i] = true;
+    }
+    var pos = [0];
+    Object.keys(cands).map(Number).sort(function (a, b) { return a - b; }).forEach(function (i) { pos.push(i); });
+    pos.push(n);
+    var m = pos.length;
+    var INF = 1e9;
+    var dp = [], back = [];
+    for (var k = 0; k < m; k++) { dp.push(INF); back.push(-1); }
+    dp[0] = 0;
+    for (var a = 1; a < m; a++) {
+      for (var b = 0; b < a; b++) {
+        if (dp[b] >= INF) continue;
+        var len = pos[a] - pos[b];
+        if (len < 2) continue;               // 1단어 조각 금지
+        var cost = 1 + (len > 5 ? 2 * (len - 5) : 0);   // 청크 수 + 긴 청크 벌점
+        if (dp[b] + cost < dp[a]) { dp[a] = dp[b] + cost; back[a] = b; }
+      }
+    }
+    if (dp[m - 1] >= INF) return [raw];
+    var spans = [];
+    var cur = m - 1;
+    while (cur > 0) {
+      var p = back[cur];
+      spans.push([pos[p], pos[cur]]);
+      cur = p;
+    }
+    spans.reverse();
+    return spans.map(function (s) { return words.slice(s[0], s[1]).join(' '); });
+  }
+
+  function chunkSentenceText(text) {
+    return chunkSentence(text).join(' / ');
   }
 
   /** Pure Ebbinghaus retention: R(t) = exp(-t / S). t in days. */
@@ -410,10 +549,12 @@
     return out;
   }
 
-  function manualReset(nowMs) {
+  function manualReset(nowMs, prev) {
     var now = nowMs == null ? Date.now() : nowMs;
     var out = emptyRec();
     out.updatedAt = now;   // tombstone so sync/merge clears it elsewhere
+    // 학습 기록만 지우고 북마크(찜)는 남긴다
+    if (prev && normalizeRec(prev).bookmarked) out.bookmarked = true;
     return out;
   }
 
@@ -716,6 +857,16 @@
     manualScheduleD1: manualScheduleD1,
     manualReset: manualReset,
     retentionBucket: retentionBucket,
+
+    // bookmark / copy practice
+    setBookmark: setBookmark,
+    toggleBookmark: toggleBookmark,
+    bumpCopyPractice: bumpCopyPractice,
+    countBookmarks: countBookmarks,
+    copyCharStates: copyCharStates,
+    isCopyMatch: isCopyMatch,
+    chunkSentence: chunkSentence,
+    chunkSentenceText: chunkSentenceText,
 
     // state / queue
     mergeSettings: mergeSettings,

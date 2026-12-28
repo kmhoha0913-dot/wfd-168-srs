@@ -426,6 +426,117 @@
       assert(!st.items[999], 'out-of-range id dropped');
     });
 
+    /* ---------------- v2 features: bookmark / copy practice / chunking ---------------- */
+    test('normalizeRec: legacy record without bookmark/copy fields defaults to false / 0', function () {
+      var r = L.normalizeRec({ stage: 2, stability: 10.35, ease: 2.3, reps: 2, wrongCount: 0, updatedAt: 100 });
+      eq(r.bookmarked, false); eq(r.copyPracticeCount, 0); eq(r.stage, 2);
+    });
+
+    test('toggleBookmark / setBookmark: flips flag, bumps updatedAt, keeps SRS fields', function () {
+      var r0 = L.normalizeRec({ stage: 3, stability: 23.8, ease: 2.3, reps: 3, wrongCount: 1, updatedAt: 100 });
+      var r1 = L.toggleBookmark(r0, 500);
+      eq(r1.bookmarked, true); eq(r1.updatedAt, 500); eq(r1.stage, 3); eq(r1.stability, 23.8); eq(r0.bookmarked, false, 'input not mutated');
+      var r2 = L.toggleBookmark(r1, 600);
+      eq(r2.bookmarked, false); eq(r2.updatedAt, 600);
+      var r3 = L.setBookmark(r2, true, 700);
+      eq(r3.bookmarked, true);
+    });
+
+    test('countBookmarks counts only bookmarked records (incl. bookmark-only, after normalizeState)', function () {
+      var st = L.normalizeState({ total: 5, items: {
+        1: { stage: 2, stability: 10, updatedAt: 100, bookmarked: true },
+        2: { stage: 0, updatedAt: 200, bookmarked: true },
+        3: { stage: 1, stability: 4.5, updatedAt: 300 }
+      } }, 5);
+      eq(st.items[2].stage, 0); eq(st.items[2].bookmarked, true, 'bookmark-only record kept');
+      eq(L.countBookmarks(st), 2);
+      eq(L.countBookmarks(L.emptyState(5)), 0);
+    });
+
+    test('bumpCopyPractice increments count only (SRS untouched) and survives normalizeRec', function () {
+      var r = L.normalizeRec({ stage: 2, stability: 13.97, ease: 2.4, reps: 1, wrongCount: 0, updatedAt: 100, bookmarked: true });
+      var r1 = L.bumpCopyPractice(r, 900);
+      eq(r1.copyPracticeCount, 1); eq(r1.updatedAt, 900); eq(r1.bookmarked, true);
+      eq(r1.stage, 2); eq(r1.stability, 13.97); eq(r1.ease, 2.4);
+      var r2 = L.bumpCopyPractice(r1, 950); eq(r2.copyPracticeCount, 2);
+      eq(L.normalizeRec(r2).copyPracticeCount, 2);
+    });
+
+    test('manualReset clears SRS + copy count but keeps bookmark', function () {
+      var r = L.manualReset(T0, { stage: 3, bookmarked: true, copyPracticeCount: 2, updatedAt: 100 });
+      eq(r.stage, 0); eq(r.bookmarked, true); eq(r.copyPracticeCount, 0); eq(r.updatedAt, T0);
+      eq(L.manualReset(T0).bookmarked, false);
+    });
+
+    test('mergeStates: newer bookmarked record wins (bookmark sync included)', function () {
+      var local = L.emptyState(2);
+      local.items[1] = { stage: 2, stability: 10, ease: 2.3, updatedAt: 100, bookmarked: false };
+      var remote = { total: 2, items: {
+        1: { stage: 2, stability: 10, ease: 2.3, updatedAt: 200, bookmarked: true, copyPracticeCount: 2 }
+      }, settingsUpdatedAt: 0 };
+      var res = L.mergeStates(local, remote, 2);
+      eq(res.state.items[1].bookmarked, true); eq(res.state.items[1].copyPracticeCount, 2); eq(res.remoteNewer, true);
+    });
+
+    test('copyCharStates: ok / bad / todo per char, case-insensitive', function () {
+      var st = L.copyCharStates('Our cat.', 'our cXt');
+      eq(st.join(','), 'ok,ok,ok,ok,ok,bad,ok,todo');
+      eq(L.copyCharStates('abc', '').join(','), 'todo,todo,todo');
+      eq(L.copyCharStates('abc', 'abcdef').join(','), 'ok,ok,ok');
+    });
+
+    test('isCopyMatch: exact (case-insensitive, trimmed) only; punctuation matters', function () {
+      eq(L.isCopyMatch('Our cat.', '  our CAT. '), true);
+      eq(L.isCopyMatch('Our cat.', 'our cat'), false);
+      eq(L.isCopyMatch('Our cat.', 'our cxt.'), false);
+      eq(L.isCopyMatch('Our cat.', ''), false);
+    });
+
+    test('chunkSentence: GoPTE example #021 → 2 natural chunks', function () {
+      var cs = L.chunkSentence('Our professor is hosting the business development conference.');
+      eq(cs.length, 2); eq(cs[0], 'Our professor is hosting'); eq(cs[1], 'the business development conference.');
+      eq(L.chunkSentenceText('Our professor is hosting the business development conference.'), 'Our professor is hosting / the business development conference.');
+    });
+
+    test('chunkSentence: breaks before clause/preposition words (although / because / in / before)', function () {
+      var a = L.chunkSentence('Although sustainable development is not easy, it is an unavoidable responsibility.');
+      assert(a.length >= 2); assert(a[0].indexOf('Although') === 0);
+      var b = L.chunkSentence('Remember to sign the attendance register before leaving the lecture hall.');
+      assert(b.indexOf('before leaving the lecture hall.') >= 0, JSON.stringify(b));
+      var c = L.chunkSentence('A group meeting will be held tomorrow in the library conference room.');
+      assert(c.indexOf('in the library conference room.') >= 0, JSON.stringify(c));
+    });
+
+    test('chunkSentence: no 1-word chunks, no empty chunks, rejoins to original, ≤6 words mostly', function () {
+      var sentences = [
+        S1,
+        'A group meeting will be held tomorrow in the library conference room.',
+        'All industries are a system of inputs, processes, outputs and feedback.',
+        'All of the assignments must be submitted in person to the faculty office.',
+        'Most scientists believe that climate change threatens the lives on earth.',
+        'I thought it was through the small meeting room.',
+        'The summer course is canceled due to insufficient enrollment.',
+        'Graduates from this course typically pursue careers in financial sector.',
+        'Graduates from this course typically pursue careers in the financial sector with many opportunities.',
+        'Food that contains antibiotics provides little or no nutritional value.'
+      ];
+      sentences.forEach(function (s) {
+        var cs = L.chunkSentence(s);
+        eq(cs.join(' '), s, 'rejoin');
+        cs.forEach(function (c) {
+          var n = c.trim().split(/\s+/).length;
+          assert(n >= 2, '1-word chunk in: ' + s + ' → ' + JSON.stringify(cs));
+          assert(c.trim().length > 0);
+          assert(!/^\/|\/$/.test(c.trim()));
+        });
+        assert(L.chunkSentenceText(s).indexOf(' / / ') < 0, 'no consecutive slashes');
+      });
+      var long = L.chunkSentence('Graduates from this course typically pursue careers in financial sector.');
+      long.forEach(function (c) { assert(c.split(/\s+/).length <= 7, 'too long: ' + c); });
+      eq(L.chunkSentence('Hi.').length, 1);
+      eq(L.chunkSentence('Short two words').join(' '), 'Short two words');
+    });
+
     if (root.console) {
       var passed = results.filter(function (r) { return r.ok; }).length;
       console.log('[logic tests] ' + passed + '/' + results.length + ' passed');

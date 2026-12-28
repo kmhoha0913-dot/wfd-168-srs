@@ -10,6 +10,9 @@
 
   var LS_STATE = 'wfd168_state_v2';
   var LS_SYNC = 'wfd168_sync_code';
+  var LS_CHUNK = 'wfd168_chunk_mode';
+  var COPY_TARGET = 2;          // 따라 치기 반복 목표 횟수 (암기 완료까지 N회)
+  var SHADOW_PAUSE_MS = 3000;   // 쉐도잉: TTS 재생 후 따라 말하기 무음 텀
   // Separate Firebase RTDB path — NEVER touches the existing daily-english sync/mh298 node.
   var SYNC_ROOT = 'https://daily-english-d2143-default-rtdb.firebaseio.com/sync/wfd168_';
   var BASE_URL = location.origin + location.pathname;
@@ -43,7 +46,9 @@
     session: null,
     allFilter: 'all',
     allQuery: '',
-    allSort: 'id'
+    allSort: 'id',
+    chunkOn: lsGet(LS_CHUNK) === '1',
+    copy: null          // { open, typed, counted, done } — 현재 결과 카드의 따라 치기 상태
   };
 
   /* ---------------- toast ---------------- */
@@ -89,6 +94,42 @@
     saveState();
     renderAll();
     scheduleSyncPush();
+  }
+
+  /* ---------------- bookmark (★ 찜) ---------------- */
+  function isBookmarked(id) {
+    return L.recFor(state, id).bookmarked === true;
+  }
+  function bookmarkBtnHTML(on) {
+    return on ? '★ 북마크됨' : '+ 북마크';
+  }
+  function refreshBookmarkUI() {
+    var s = ui.session;
+    var on = !!(s && s.currentId && isBookmarked(s.currentId));
+    var b1 = $('btnBookmark');
+    if (b1) {
+      b1.textContent = bookmarkBtnHTML(on);
+      b1.classList.toggle('is-on', on);
+      b1.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    var b2 = $('btnBookmarkRes');
+    if (b2) {
+      b2.textContent = bookmarkBtnHTML(on);
+      b2.classList.toggle('is-on', on);
+      b2.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    var bm = $('homeBookmarkCount');
+    if (bm) bm.textContent = '★ 북마크 ' + L.countBookmarks(state) + '문장';
+  }
+  function toggleBookmarkFor(id) {
+    var rec = L.recFor(state, id);
+    var next = L.toggleBookmark(rec, Date.now());
+    state.items[id] = next;
+    saveState();
+    scheduleSyncPush();
+    refreshBookmarkUI();
+    toast(next.bookmarked ? '★ #' + pad3(id) + ' 북마크에 추가했어요' : '#' + pad3(id) + ' 북마크 해제');
+    return next.bookmarked;
   }
 
   /* ============================================================
@@ -174,6 +215,8 @@
 
     $('homeDate').textContent = L.fmtLongKoDate(today) + ' · KST';
     $('sundayBadge').hidden = !s.sunday;
+    var bmEl = $('homeBookmarkCount');
+    if (bmEl) bmEl.textContent = '★ 북마크 ' + L.countBookmarks(state) + '문장';
 
     setChip('chipNew', 'statNew', s.counts.new);
     setChip('chipD1', 'statD1', s.counts.d1);
@@ -328,6 +371,116 @@
   }
   function hideTtsNote() { $('ttsNote').hidden = true; }
 
+  function buildUtterance(text) {
+    if (!tts.voices.length) loadVoices();
+    var accent = state.settings.ttsAccent;
+    var voice = findVoice(accent) || findAnyEnglishVoice();
+    var u = new SpeechSynthesisUtterance(text);
+    if (voice) { u.voice = voice; u.lang = voice.lang; }
+    else u.lang = ({ US: 'en-US', UK: 'en-GB', AU: 'en-AU' })[accent] || 'en-US';
+    u.rate = state.settings.ttsSpeed;
+    u.pitch = 1;
+    u.volume = 1;
+    var words = String(text).split(/\s+/).length;
+    var expectMs = Math.max(2500, (words * 420) / Math.max(0.5, u.rate) + 2200);
+    return { u: u, expectMs: expectMs };
+  }
+
+  /* ---------------- 쉐도잉 모드 (정답 문장 자동 반복 재생) ---------------- */
+  var shadow = { on: false, phase: 'idle', timer: null, itemId: null };
+
+  function updateShadowUI() {
+    var btn = $('btnShadow');
+    if (btn) {
+      btn.textContent = shadow.on ? '■ 쉐도잉 중지' : '🔁 쉐도잉';
+      btn.classList.toggle('is-on', shadow.on);
+      btn.setAttribute('aria-pressed', shadow.on ? 'true' : 'false');
+    }
+    var st = $('shadowStatus');
+    if (st) {
+      if (!shadow.on) { st.hidden = true; st.textContent = ''; }
+      else {
+        st.hidden = false;
+        st.textContent = shadow.phase === 'pause'
+          ? '🗣 따라 말하기 시간… ' + Math.round(SHADOW_PAUSE_MS / 1000) + '초 뒤 다시 재생'
+          : '🔊 재생 중 — 들으면서 그대로 따라 말해보세요';
+        st.dataset.phase = shadow.phase;
+      }
+    }
+  }
+
+  function shadowStop() {
+    clearTimeout(shadow.timer);
+    shadow.timer = null;
+    var was = shadow.on;
+    shadow.on = false;
+    shadow.phase = 'idle';
+    shadow.itemId = null;
+    try { if (tts.supported) window.speechSynthesis.cancel(); } catch (e) {}
+    if (was || $('btnShadow')) updateShadowUI();
+  }
+
+  function shadowSpeak() {
+    if (!shadow.on || shadow.itemId == null) return;
+    var item = byId[shadow.itemId];
+    if (!item) { shadowStop(); return; }
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+    shadow.phase = 'speaking';
+    updateShadowUI();
+    var built = buildUtterance(item.en);
+    var finished = false;
+    function onDone() {
+      if (finished) return;
+      finished = true;
+      clearTimeout(shadow.timer);
+      shadow.timer = null;
+      if (!shadow.on) return;
+      shadow.phase = 'pause';
+      updateShadowUI();
+      shadow.timer = setTimeout(function () {
+        shadow.timer = null;
+        if (!shadow.on) return;
+        shadowSpeak();
+      }, SHADOW_PAUSE_MS);
+    }
+    built.u.onend = onDone;
+    built.u.onerror = onDone;
+    shadow.timer = setTimeout(onDone, built.expectMs);
+    try { window.speechSynthesis.speak(built.u); } catch (e) { onDone(); }
+  }
+
+  function shadowStart() {
+    var s = ui.session;
+    if (!s || !s.attempt) return;
+    if (!tts.supported) { toast('이 브라우저는 음성 합성(TTS)을 지원하지 않아요'); return; }
+    clearTimeout(shadow.timer); shadow.timer = null;
+    shadow.on = true;
+    shadow.itemId = s.attempt.id;
+    shadowSpeak();
+  }
+
+  function toggleShadow() {
+    if (shadow.on) shadowStop();
+    else shadowStart();
+  }
+
+  function playAnswerAudio() {
+    var s = ui.session;
+    if (!s || !s.attempt) return;
+    var item = byId[s.attempt.id];
+    if (!item) return;
+    if (!tts.supported) { toast('이 브라우저는 음성 합성(TTS)을 지원하지 않아요'); return; }
+    if (shadow.on) shadowStop();
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+    var built = buildUtterance(item.en);
+    var btn = $('btnAnsPlay');
+    if (btn) {
+      btn.classList.add('is-playing');
+      setTimeout(function () { if (btn) btn.classList.remove('is-playing'); }, Math.min(built.expectMs, 1400));
+    }
+    try { window.speechSynthesis.speak(built.u); } catch (e) {}
+  }
+
   function playAudio() {
     var s = ui.session;
     if (!s || !s.currentId) return;
@@ -339,15 +492,8 @@
     }
     hideTtsNote();
     try { window.speechSynthesis.cancel(); } catch (e) {}
-    if (!tts.voices.length) loadVoices();
-    var accent = state.settings.ttsAccent;
-    var voice = findVoice(accent) || findAnyEnglishVoice();
-    var u = new SpeechSynthesisUtterance(item.en);
-    if (voice) { u.voice = voice; u.lang = voice.lang; }
-    else u.lang = ({ US: 'en-US', UK: 'en-GB', AU: 'en-AU' })[accent] || 'en-US';
-    u.rate = state.settings.ttsSpeed;
-    u.pitch = 1;
-    u.volume = 1;
+    var built = buildUtterance(item.en);
+    var u = built.u;
 
     s.playCount = (s.playCount || 0) + 1;
     updatePlayBadge();
@@ -372,10 +518,8 @@
       }
     };
     // safety reset if onend never fires (some headless/older engines)
-    var words = item.en.split(/\s+/).length;
-    var expectMs = Math.max(2500, (words * 420) / Math.max(0.5, u.rate) + 2200);
     clearTimeout(tts.timer);
-    tts.timer = setTimeout(done, expectMs);
+    tts.timer = setTimeout(done, built.expectMs);
 
     try {
       window.speechSynthesis.speak(u);
@@ -424,6 +568,8 @@
   }
 
   function endSession() {
+    shadowStop();
+    ui.copy = null;
     try { if (tts.supported) window.speechSynthesis.cancel(); } catch (e) {}
     ui.session = null;
     hideTtsNote();
@@ -442,6 +588,8 @@
   function loadQuestion(id) {
     var s = ui.session;
     if (!s) return;
+    shadowStop();
+    ui.copy = null;
     s.currentId = id;
     s.playCount = 0;
     s.graded = false;
@@ -487,6 +635,7 @@
 
     renderPracticeSegs();
     updateProgressBar();
+    refreshBookmarkUI();
     showPracticeView();
 
     var coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
@@ -551,6 +700,8 @@
 
     $('answerInput').disabled = true;
     $('btnGrade').disabled = true;
+    shadowStop();
+    ui.copy = null;
     try { if (tts.supported) window.speechSynthesis.cancel(); } catch (e) {}
     $('btnPlay').classList.remove('is-playing');
     updateProgressBar();
@@ -574,6 +725,10 @@
     var a = s.attempt;
     if (!a.recBefore) return;
     var recAfter = L.applyOutcome(a.recBefore, outcome, { nowMs: a.now, targetRetention: state.settings.targetRetention, todayKey: a.today });
+    // 북마크·따라 치기 횟수는 SRS 재계산과 무관하게 현재 저장값을 유지
+    var cur = L.recFor(state, a.id);
+    recAfter.bookmarked = cur.bookmarked;
+    recAfter.copyPracticeCount = Math.max(recAfter.copyPracticeCount || 0, cur.copyPracticeCount || 0);
     a.selected = outcome;
     a.recAfter = recAfter;
     a.qfOpen = false;
@@ -609,6 +764,131 @@
     if (o === 'hard') return 'S ' + before + '→' + p.stability + ' (×1.15) · ease −0.15 — 짧게 재복습, ' + until;
     if (o === 'good') return (a.recBefore.stability > 0 ? 'S ' + before + '→' + p.stability + ' (× ease ' + a.recBefore.ease + ')' : '첫 학습 S=4.5') + ' — ' + until;
     return (a.recBefore.stability > 0 ? 'S ' + before + '→' + p.stability + ' (× ease ×1.35)' : '첫 학습 S=4.5×' + a.recBefore.ease + '×1.35 → ' + p.stability) + ' · ease +0.1 — ' + until;
+  }
+
+  /* ---------------- 정답 패널 · 끊어 읽기 · 따라 치기 ---------------- */
+  function resAttemptItem() {
+    var s = ui.session;
+    if (!s || !s.attempt) return null;
+    return byId[s.attempt.id] || null;
+  }
+  function setChunkMode(on) {
+    ui.chunkOn = !!on;
+    lsSet(LS_CHUNK, ui.chunkOn ? '1' : '0');
+    var t = $('chunkToggle');
+    if (t) t.checked = ui.chunkOn;
+    renderAnswerDisplay();
+  }
+  function renderAnswerDisplay() {
+    var el = $('ansSentence');
+    var item = resAttemptItem();
+    if (!el || !item) return;
+    if (ui.chunkOn) {
+      var chunks = L.chunkSentence(item.en);
+      el.innerHTML = chunks.map(esc).join('<span class="chunk-sep"> / </span>');
+      el.classList.add('is-chunked');
+      el.dataset.chunked = '1';
+    } else {
+      el.textContent = item.en;
+      el.classList.remove('is-chunked');
+      el.dataset.chunked = '0';
+    }
+  }
+  function copyBadgeText(count) {
+    count = count || 0;
+    if (count <= 0) return '암기 완료까지 ' + COPY_TARGET + '회 남음';
+    if (count < COPY_TARGET) return '암기 완료까지 ' + (COPY_TARGET - count) + '회 남음 · 완료 ' + count + '회';
+    return '🎓 암기 완료 (' + count + '회 완료)';
+  }
+  function renderCopyRef() {
+    var el = $('copyRef');
+    var item = resAttemptItem();
+    if (!el || !item) return;
+    var ref = item.en;
+    var typed = (ui.copy && ui.copy.typed) || '';
+    var states = L.copyCharStates(ref, typed);
+    var html = '', ok = 0, bad = 0, todo = 0;
+    for (var i = 0; i < ref.length; i++) {
+      var st = states[i];
+      if (st === 'ok') ok++; else if (st === 'bad') bad++; else todo++;
+      html += '<span class="cc ' + st + '">' + esc(ref.charAt(i)) + '</span>';
+    }
+    if (typed.length > ref.length) {
+      html += '<span class="cc bad cp-extra">' + esc(typed.slice(ref.length)) + '</span>';
+    }
+    el.innerHTML = html;
+    el.dataset.ok = String(ok); el.dataset.bad = String(bad); el.dataset.todo = String(todo);
+  }
+  function updateCopyStatus() {
+    var st = $('copyStatus');
+    var item = resAttemptItem();
+    var a = ui.session && ui.session.attempt;
+    if (!st || !item || !a) return;
+    var rec = L.recFor(state, a.id);
+    if (ui.copy && ui.copy.done) {
+      st.textContent = '✅ 따라 치기 완료! (' + rec.copyPracticeCount + '회 완료 · ' + copyBadgeText(rec.copyPracticeCount) + ')';
+      st.classList.add('is-done');
+    } else {
+      st.textContent = '';
+      st.classList.remove('is-done');
+    }
+    var badge = $('copyBadge');
+    if (badge) badge.textContent = copyBadgeText(rec.copyPracticeCount);
+  }
+  function renderCopyUI() {
+    var cp = $('copyPanel');
+    var item = resAttemptItem();
+    if (!cp || !item) return;
+    if (!ui.copy) ui.copy = { open: false, typed: '', counted: false, done: false };
+    cp.hidden = !ui.copy.open;
+    var tg = $('btnCopyToggle');
+    if (tg) {
+      tg.textContent = ui.copy.open ? '⌨️ 따라 치기 닫기' : '⌨️ 키보드로 따라 쳐보세요';
+      tg.setAttribute('aria-expanded', ui.copy.open ? 'true' : 'false');
+    }
+    var input = $('copyInput');
+    if (input && input.value !== ui.copy.typed) input.value = ui.copy.typed;
+    renderCopyRef();
+    updateCopyStatus();
+  }
+  function toggleCopyPanel(open) {
+    if (!ui.copy) return;
+    ui.copy.open = open === undefined ? !ui.copy.open : !!open;
+    renderCopyUI();
+    if (ui.copy.open) {
+      var inp = $('copyInput');
+      if (inp) setTimeout(function () { try { inp.focus({ preventScroll: true }); } catch (e) {} }, 30);
+    }
+  }
+  function clearCopyInput() {
+    if (!ui.copy) return;
+    ui.copy.typed = '';
+    ui.copy.counted = false;
+    ui.copy.done = false;
+    var inp = $('copyInput');
+    if (inp) inp.value = '';
+    renderCopyRef();
+    updateCopyStatus();
+    if (inp) { try { inp.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  function onCopyInput(val) {
+    var s = ui.session, a = s && s.attempt;
+    var item = resAttemptItem();
+    if (!a || !item || !ui.copy) return;
+    ui.copy.typed = val;
+    renderCopyRef();
+    var matched = L.isCopyMatch(item.en, val);
+    if (matched && !ui.copy.counted) {
+      ui.copy.counted = true;
+      var rec = L.recFor(state, a.id);
+      var next = L.bumpCopyPractice(rec, Date.now());
+      state.items[a.id] = next;
+      saveState();
+      scheduleSyncPush();
+      toast('✅ 따라 치기 완료! (' + next.copyPracticeCount + '회)');
+    }
+    ui.copy.done = matched;
+    updateCopyStatus();
   }
 
   function renderResult() {
@@ -669,8 +949,54 @@
       ? '<button type="button" class="btn btn-soft" id="btnQuickFix">틀린 단어만 다시 치기 (' + g.wrong + ')</button>'
       : '';
     var nextLabel = s.queue.length <= 1 ? '세션 마치기 →' : '다음 문장 →';
+    var isBm = L.recFor(state, a.id).bookmarked === true;
+    if (!ui.copy) ui.copy = { open: pct < 100, typed: '', counted: false, done: false };
+
+    var topHTML =
+      '<div class="res-top">' +
+        '<span class="res-id" id="resId">#' + pad3(a.id) + ' / ' + TOTAL + '</span>' +
+        '<button type="button" class="bm-btn' + (isBm ? ' is-on' : '') + '" id="btnBookmarkRes" aria-pressed="' + (isBm ? 'true' : 'false') + '" title="이 문장 북마크">' + bookmarkBtnHTML(isBm) + '</button>' +
+      '</div>';
+
+    var answerPanelHTML =
+      '<section class="answer-panel" id="answerPanel" aria-label="정답 문장과 따라하기">' +
+        '<div class="ap-head">' +
+          '<div class="ap-title">' +
+            '<span class="ap-label">정답</span>' +
+            '<button type="button" class="ap-play" id="btnAnsPlay" aria-label="정답 문장 다시 듣기">🔊 다시 듣기</button>' +
+          '</div>' +
+          '<div class="ap-tools">' +
+            '<button type="button" class="shadow-btn" id="btnShadow" aria-pressed="false" title="정답 문장을 자동으로 반복 재생">🔁 쉐도잉</button>' +
+            '<label class="chunk-toggle" title="의미 덩어리로 끊어 읽기">' +
+              '<span class="ct-label">끊어 읽기</span>' +
+              '<span class="switch switch-sm"><input type="checkbox" id="chunkToggle" aria-label="끊어 읽기"' + (ui.chunkOn ? ' checked' : '') + '><span></span></span>' +
+            '</label>' +
+          '</div>' +
+        '</div>' +
+        '<p class="ap-sentence" id="ansSentence"></p>' +
+        '<p class="ap-ko" id="ansKo">' + esc(item.ko) + '</p>' +
+        '<p class="shadow-status" id="shadowStatus" hidden></p>' +
+        '<div class="ap-copy-row">' +
+          '<button type="button" class="btn btn-soft btn-sm" id="btnCopyToggle" aria-expanded="false">⌨️ 키보드로 따라 쳐보세요</button>' +
+        '</div>' +
+        '<div class="copy-panel" id="copyPanel" hidden>' +
+          '<div class="cp-head">' +
+            '<span class="cp-title">⌨️ 키보드로 따라 쳐보세요</span>' +
+            '<span class="cp-badge" id="copyBadge"></span>' +
+            '<button type="button" class="cp-close" id="btnCopyClose" aria-label="따라 치기 닫기">× 닫기</button>' +
+          '</div>' +
+          '<p class="cp-ref" id="copyRef" aria-hidden="true"></p>' +
+          '<label class="sr-only" for="copyInput">정답 문장 따라 치기</label>' +
+          '<textarea id="copyInput" class="cp-input" rows="2" placeholder="위 문장을 그대로 따라 쳐보세요…" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>' +
+          '<div class="cp-foot">' +
+            '<span class="cp-status" id="copyStatus" role="status" aria-live="polite"></span>' +
+            '<button type="button" class="btn btn-ghost btn-sm" id="btnCopyClear">다시 치기</button>' +
+          '</div>' +
+        '</div>' +
+      '</section>';
 
     var html = '' +
+      topHTML +
       '<div class="result-head">' +
         '<div class="score-ring' + ringCls + '" style="--pct:' + pct + '"><span>' + pct + '%</span></div>' +
         '<div>' +
@@ -679,6 +1005,7 @@
           '<div class="tip-badges">' + tipHTML + '</div>' +
         '</div>' +
       '</div>' +
+      answerPanelHTML +
       '<div class="words" aria-label="단어별 채점 결과">' + wordsHTML + '</div>' +
       extraHTML +
       '<div class="srs-panel">' +
@@ -693,7 +1020,7 @@
       '</div>' +
       '<div class="result-actions">' +
         quickBtn +
-        '<button type="button" class="btn btn-ghost" id="btnRedo">이 문장 다시 풀기</button>' +
+        '<button type="button" class="btn btn-ghost" id="btnRedo">↺ 다시 도전</button>' +
         '<button type="button" class="btn btn-primary" id="btnNext">' + nextLabel + ' <kbd>Enter</kbd></button>' +
       '</div>' +
       '<details class="answer-details"><summary>정답 문장 · 한국어 해석 보기</summary>' +
@@ -703,6 +1030,9 @@
     var card = $('resultCard');
     card.innerHTML = html;
     card.hidden = false;
+    renderAnswerDisplay();
+    renderCopyUI();
+    updateShadowUI();
     if (a.qfOpen) {
       setTimeout(function () {
         var inp = card.querySelector('.qf-input:not([disabled])');
@@ -819,8 +1149,13 @@
   function redoCurrent() {
     var s = ui.session;
     if (!s || !s.attempt) return;
+    shadowStop();
+    ui.copy = null;
     var a = s.attempt;
     var restored = L.normalizeRec(a.recBefore);
+    var cur = L.recFor(state, a.id);
+    restored.bookmarked = cur.bookmarked;
+    restored.copyPracticeCount = cur.copyPracticeCount;
     restored.updatedAt = Date.now();
     state.items[a.id] = restored;
     s.log = (s.log || []).filter(function (e) { return e.id !== a.id; });
@@ -873,6 +1208,7 @@
   function showDoneCard() {
     var s = ui.session;
     if (!s) return;
+    shadowStop();
     $('practiceCard').hidden = true;
     $('resultCard').hidden = true;
     $('sessionDone').hidden = false;
@@ -894,6 +1230,7 @@
    * ============================================================ */
   var ALL_FILTERS = [
     { k: 'all', label: '전체' },
+    { k: 'bookmark', label: '★ 북마크' },
     { k: 'new', label: '미학습' },
     { k: 'due', label: '오늘 복습' },
     { k: 'd1', label: 'D+1' },
@@ -907,6 +1244,7 @@
   function itemPassesFilter(rec, r, f, today, now, target) {
     switch (f) {
       case 'all': return true;
+      case 'bookmark': return rec.bookmarked === true;
       case 'new': return rec.stage === 0;
       case 'due': return L.needsReview(rec, today, now, target);
       case 'd1': return rec.stage === 1;
@@ -1001,7 +1339,9 @@
         : '<div class="ret-bar"><i class="' + bucket + '" style="width:' + pct + '%"></i></div><span class="ret-val"><b>R ' + pct + '%</b> · S ' + rec.stability + ' · ease ' + rec.ease + '</span>';
       return '<article class="srow" data-id="' + x.id + '" tabindex="0">' +
         '<div class="srow-main">' +
-          '<div class="srow-top"><span class="snum">#' + pad3(x.id) + '</span>' + pill + '<span class="sdue">' + esc(dueTxt) + '</span></div>' +
+          '<div class="srow-top"><span class="snum">#' + pad3(x.id) + '</span>' +
+            '<button type="button" class="bm-star' + (rec.bookmarked ? ' is-on' : '') + '" data-act="bookmark" aria-pressed="' + (rec.bookmarked ? 'true' : 'false') + '" aria-label="' + (rec.bookmarked ? '북마크 해제' : '북마크 추가') + '" title="북마크">' + (rec.bookmarked ? '★' : '☆') + '</button>' +
+            pill + '<span class="sdue">' + esc(dueTxt) + '</span></div>' +
           '<p class="sen">' + esc(x.en) + '</p>' +
           '<p class="sko">' + esc(x.ko) + '</p>' +
           '<div class="ret-row">' + gauge + '</div>' +
@@ -1045,6 +1385,7 @@
       var row = btn.closest('.srow');
       var id = parseInt(row.dataset.id, 10);
       var act = btn.dataset.act;
+      if (act === 'bookmark') { toggleBookmarkFor(id); renderAllList(); return; }
       if (act === 'practice') { startSession([id], 'single'); return; }
       if (act === 'graduate') {
         armOrRun(btn, '한 번 더?', function () {
@@ -1066,7 +1407,7 @@
       }
       if (act === 'reset') {
         armOrRun(btn, '한 번 더?', function () {
-          state.items[id] = L.manualReset(Date.now());
+          state.items[id] = L.manualReset(Date.now(), L.recFor(state, id));
           saveState(); scheduleSyncPush();
           toast('#' + pad3(id) + ' 학습 기록 초기화'); renderAllList();
         });
@@ -1229,6 +1570,7 @@
     saveState();
     renderAll();
     if (ui.tab === 'all') renderAllList();
+    refreshBookmarkUI();
     if (ui.session && ui.session.currentId) {
       var rec = L.recFor(state, ui.session.currentId);
       var r = L.retention(rec, Date.now());
@@ -1376,7 +1718,10 @@
       copyText(BASE_URL, '기본 주소를 복사했어요');
     });
 
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) autoSync(); });
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) autoSync();
+      else if (shadow.on) shadowStop();
+    });
     window.addEventListener('focus', autoSync);
     window.addEventListener('online', function () { if (syncCode) autoSync(); });
     window.addEventListener('pageshow', function (ev) { if (ev.persisted) autoSync(); });
@@ -1455,12 +1800,15 @@
         items[id] = {
           stage: 0, stability: 0, ease: L.EASE_DEFAULT, reps: 0, wrongCount: 0,
           lastReviewedAt: null, nextDue: null, interval: 0, firstAt: null, lastAt: null, lastResult: null,
+          bookmarked: L.recFor(state, id).bookmarked, copyPracticeCount: 0,
           updatedAt: now
         };
       }
       state.items = items;
       saveState();
       ui.session = null;
+      ui.copy = null;
+      shadowStop();
       showDashboard();
       renderAll();
       if (ui.tab === 'all') renderAllList();
@@ -1488,6 +1836,7 @@
   }
 
   function switchTab(tab) {
+    if (tab !== 'home') shadowStop();
     ui.tab = tab;
     setActiveTab(tab);
     if (tab === 'home') {
@@ -1534,6 +1883,10 @@
 
     // practice controls
     $('btnPlay').addEventListener('click', playAudio);
+    $('btnBookmark').addEventListener('click', function () {
+      if (!ui.session || !ui.session.currentId) return;
+      toggleBookmarkFor(ui.session.currentId);
+    });
     $('pSpeedSeg').addEventListener('click', function (e) {
       var b = e.target.closest('button[data-speed]');
       if (b) updateSettings({ ttsSpeed: Number(b.dataset.speed) });
@@ -1574,13 +1927,26 @@
     rc.addEventListener('click', function (e) {
       var ob = e.target.closest('.outcome-btn');
       if (ob) { selectOutcome(ob.dataset.outcome); return; }
+      if (e.target.closest('#btnBookmarkRes')) {
+        if (ui.session && ui.session.attempt) toggleBookmarkFor(ui.session.attempt.id);
+        return;
+      }
+      if (e.target.closest('#btnAnsPlay')) { playAnswerAudio(); return; }
+      if (e.target.closest('#btnShadow')) { toggleShadow(); return; }
+      if (e.target.closest('#btnCopyToggle')) { toggleCopyPanel(); return; }
+      if (e.target.closest('#btnCopyClose')) { toggleCopyPanel(false); return; }
+      if (e.target.closest('#btnCopyClear')) { clearCopyInput(); return; }
       if (e.target.closest('#btnQuickFix')) { openQuickFix(); return; }
       if (e.target.closest('#btnRedo')) { redoCurrent(); return; }
       if (e.target.closest('#btnNext')) { goNext(); return; }
       var rev = e.target.closest('[data-qf-reveal]');
       if (rev) { revealQuickWord(parseInt(rev.dataset.qfReveal, 10), rev); return; }
     });
+    rc.addEventListener('change', function (e) {
+      if (e.target && e.target.id === 'chunkToggle') { setChunkMode(e.target.checked); return; }
+    });
     rc.addEventListener('input', function (e) {
+      if (e.target && e.target.id === 'copyInput') { onCopyInput(e.target.value); return; }
       if (e.target.classList && e.target.classList.contains('qf-input')) {
         var s = ui.session;
         if (s && s.attempt && s.attempt.qf) {
@@ -1704,6 +2070,9 @@
   window.WFDApp = {
     getState: function () { return state; },
     getSession: function () { return ui.session; },
+    getShadow: function () { return { on: shadow.on, phase: shadow.phase, hasTimer: !!shadow.timer, itemId: shadow.itemId }; },
+    getCopy: function () { return ui.copy ? { open: ui.copy.open, typed: ui.copy.typed, counted: ui.copy.counted, done: ui.copy.done } : null; },
+    isChunkOn: function () { return ui.chunkOn; },
     startSession: startSession,
     advanceDayForTests: function () {}
   };

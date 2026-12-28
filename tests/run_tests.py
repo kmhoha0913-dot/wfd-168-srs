@@ -415,7 +415,7 @@ def main():
             print('  all tab:', {k: all_info[k] for k in ('rows', 'bars', 'green', 'yellow', 'red')}, 'filters:', all_info['filters'])
             check('all: 168 rows & each has a retention gauge bar', all_info['rows'] == 168 and all_info['bars'] == 168)
             check('all: retention gauge bars colored green for freshly reviewed items (5)', all_info['green'] == 5, all_info)
-            check('all: 9 filter chips with counts', len(all_info['filters']) == 9 and all(re.search(r'\d+$', f) for f in all_info['filters']), all_info['filters'])
+            check('all: 10 filter chips (incl. ★ 북마크) with counts', len(all_info['filters']) == 10 and all(re.search(r'\d+$', f) for f in all_info['filters']), all_info['filters'])
 
             page.fill('#allSearch', 'library')
             page.wait_for_function("document.querySelectorAll('#allList .srow').length < 168")
@@ -584,6 +584,193 @@ def main():
             ctx.close()
 
             # ============================================================
+            # 2B) V2 FEATURES: copy-typing, shadowing, chunking, bookmark
+            # ============================================================
+            print('\n=== 2B. V2 FEATURES (desktop) ===')
+            ctx = browser.new_context(viewport={'width': 1280, 'height': 900})
+            ctx.add_init_script(TTS_STUB)
+            page = ctx.new_page()
+            errors = []
+            attach_errors(page, errors)
+            page.goto(BASE)
+            page.wait_for_selector('#homeDashboard')
+            page.evaluate('localStorage.clear()')
+            page.reload()
+            page.wait_for_selector('#homeDashboard')
+            check('v2 home: bookmark count shown as 0', page.text_content('#homeBookmarkCount') == '★ 북마크 0문장', page.text_content('#homeBookmarkCount'))
+
+            page.click('#btnStartSession')
+            page.wait_for_selector('#practiceView:not([hidden])')
+            check('v2 practice: bookmark button defaults to + 북마크', page.text_content('#btnBookmark') == '+ 북마크', page.text_content('#btnBookmark'))
+            page.click('#btnBookmark')
+            bm1 = page.evaluate("() => ({on: WFDApp.getState().items['1'].bookmarked, upd: WFDApp.getState().items['1'].updatedAt, btn: document.querySelector('#btnBookmark').textContent, count: document.querySelector('#homeBookmarkCount').textContent})")
+            check('v2 bookmark: + 북마크 → ★ 북마크됨, state.items[1].bookmarked=true + updatedAt, home count 1',
+                  bm1['on'] is True and bm1['upd'] > 0 and bm1['btn'] == '★ 북마크됨' and bm1['count'] == '★ 북마크 1문장', bm1)
+
+            # shortcut regression: Ctrl+R and Option(Alt)+R both replay
+            page.keyboard.press('Control+r'); page.wait_for_timeout(120)
+            c1 = page.evaluate('() => WFDApp.getSession().playCount')
+            page.keyboard.press('Alt+r'); page.wait_for_timeout(120)
+            c2 = page.evaluate('() => WFDApp.getSession().playCount')
+            check('v2 shortcut regression: Ctrl+R and Option(Alt)+R both replay (1 → 2)', c1 == 1 and c2 == 2, (c1, c2))
+
+            S1 = page.evaluate('() => WFD_DATA[0].en')
+            S1_KO = page.evaluate('() => WFD_DATA[0].ko')
+            page.fill('#answerInput', 'A good structure useful')
+            page.press('#answerInput', 'Enter')
+            page.wait_for_selector('#resultCard:not([hidden])')
+            page.wait_for_timeout(80)
+            r0 = page.evaluate("""() => {
+              const c = document.querySelector('#resultCard');
+              const cp = c.querySelector('#copyPanel');
+              return {
+                resId: c.querySelector('#resId').textContent,
+                bm: c.querySelector('#btnBookmarkRes').textContent,
+                pct: c.querySelector('.score-ring span').textContent,
+                copyHidden: cp.hidden,
+                badge: c.querySelector('#copyBadge').textContent,
+                sent: c.querySelector('#ansSentence').textContent,
+                ko: c.querySelector('#ansKo').textContent,
+                toggleTxt: c.querySelector('#btnCopyToggle').textContent,
+                shadowTxt: c.querySelector('#btnShadow').textContent,
+                redoTxt: c.querySelector('#btnRedo').textContent,
+                chunkChecked: c.querySelector('#chunkToggle').checked,
+                overflow: document.documentElement.scrollWidth - window.innerWidth
+              };
+            }""")
+            check('v2 result: shows #001 / 168 + ★ 북마크됨 + 정답/해석', r0['resId'] == '#001 / 168' and r0['bm'] == '★ 북마크됨' and r0['sent'] == S1 and r0['ko'] == S1_KO, r0)
+            check('v2 copy: panel auto-opens on a wrong answer (<100%) with 2회 badge', r0['pct'] == '40%' and r0['copyHidden'] is False and r0['badge'] == '암기 완료까지 2회 남음' and '따라 치기 닫기' in r0['toggleTxt'], r0)
+            check('v2 result: 쉐도잉 / 끊어 읽기 / 다시 도전 controls present, no overflow', r0['shadowTxt'] == '🔁 쉐도잉' and '다시 도전' in r0['redoTxt'] and r0['chunkChecked'] is False and r0['overflow'] <= 1, r0)
+
+            # --- real-time per-char highlight ---
+            L1 = len(S1)
+            page.fill('#copyInput', S1[:12])
+            h1 = page.evaluate("""() => { const el = document.querySelector('#copyRef'); return {ok: el.querySelectorAll('.cc.ok').length, bad: el.querySelectorAll('.cc.bad').length, todo: el.querySelectorAll('.cc.todo').length, text: el.textContent}; }""")
+            check('v2 copy: typing 12 correct chars → 12 green (ok), 0 red, rest gray; text matches sentence',
+                  h1['ok'] == 12 and h1['bad'] == 0 and h1['todo'] == L1 - 12 and h1['text'] == S1, h1)
+            page.fill('#copyInput', S1[:11] + 'X')
+            h2 = page.evaluate("""() => { const el = document.querySelector('#copyRef'); return {ok: el.querySelectorAll('.cc.ok').length, bad: el.querySelectorAll('.cc.bad').length, todo: el.querySelectorAll('.cc.todo').length, cnt: WFDApp.getState().items['1'].copyPracticeCount, done: document.querySelector('#copyStatus').textContent}; }""")
+            check('v2 copy: typo char highlighted red (11 ok / 1 bad), not counted as complete',
+                  h2['ok'] == 11 and h2['bad'] == 1 and h2['cnt'] == 0 and '완료' not in h2['done'], h2)
+
+            # exact typing → completion feedback + count (SRS untouched, next still allowed)
+            page.fill('#copyInput', S1)
+            page.wait_for_function("document.querySelector('#copyStatus').textContent.indexOf('따라 치기 완료') >= 0")
+            h3 = page.evaluate("""() => ({status: document.querySelector('#copyStatus').textContent, badge: document.querySelector('#copyBadge').textContent, cnt: WFDApp.getState().items['1'].copyPracticeCount, ok: document.querySelectorAll('#copyRef .cc.ok').length, bad: document.querySelectorAll('#copyRef .cc.bad').length, stage: WFDApp.getState().items['1'].stage, stab: WFDApp.getState().items['1'].stability, nextDisabled: document.querySelector('#btnNext').disabled, bm: WFDApp.getState().items['1'].bookmarked})""")
+            check('v2 copy: exact typing → ✅ 따라 치기 완료! + count 1 + 1회 남음 badge, SRS untouched, next allowed',
+                  '✅ 따라 치기 완료!' in h3['status'] and '1회 완료' in h3['status'] and '암기 완료까지 1회 남음' in h3['badge'] and h3['cnt'] == 1
+                  and h3['ok'] == L1 and h3['bad'] == 0 and h3['stage'] == 1 and h3['stab'] == 4.5 and h3['nextDisabled'] is False and h3['bm'] is True, h3)
+
+            # clear & retype → second completion → 암기 완료
+            page.click('#btnCopyClear')
+            h4a = page.evaluate("""() => ({val: document.querySelector('#copyInput').value, todo: document.querySelectorAll('#copyRef .cc.todo').length, cnt: WFDApp.getState().items['1'].copyPracticeCount})""")
+            check('v2 copy: 다시 치기 clears input and highlight (count kept)', h4a['val'] == '' and h4a['todo'] == L1 and h4a['cnt'] == 1, h4a)
+            page.fill('#copyInput', S1)
+            page.wait_for_function("document.querySelector('#copyStatus').textContent.indexOf('2회 완료') >= 0")
+            h4 = page.evaluate("""() => ({status: document.querySelector('#copyStatus').textContent, badge: document.querySelector('#copyBadge').textContent, cnt: WFDApp.getState().items['1'].copyPracticeCount})""")
+            check('v2 copy: second completion → count 2, 🎓 암기 완료 badge', h4['cnt'] == 2 and '2회 완료' in h4['status'] and '암기 완료' in h4['badge'], h4)
+
+            # toggle close/open from button
+            page.click('#btnCopyToggle')
+            check('v2 copy: toggle button closes panel', page.is_hidden('#copyPanel') and '키보드로 따라 쳐보세요' in page.text_content('#btnCopyToggle'))
+            page.click('#btnCopyToggle')
+            page.wait_for_selector('#copyPanel:not([hidden])')
+            check('v2 copy: toggle button re-opens panel with previous text intact', page.input_value('#copyInput') == S1)
+
+            # --- 끊어 읽기 toggle ---
+            page.click('label.chunk-toggle')
+            page.wait_for_timeout(60)
+            ch1 = page.evaluate("""() => ({txt: document.querySelector('#ansSentence').textContent, chunked: document.querySelector('#ansSentence').dataset.chunked, ls: localStorage.getItem('wfd168_chunk_mode'), on: WFDApp.isChunkOn(), expect: WFDLogic.chunkSentenceText(WFD_DATA[0].en), seps: document.querySelectorAll('#ansSentence .chunk-sep').length})""")
+            check('v2 chunk: ON → answer shows " / " chunks (matches logic.chunkSentenceText), saved to localStorage',
+                  ch1['on'] is True and ch1['chunked'] == '1' and ch1['ls'] == '1' and ' / ' in ch1['txt'] and ch1['txt'] == ch1['expect'] and ch1['seps'] >= 1, ch1)
+            page.click('label.chunk-toggle')
+            page.wait_for_timeout(60)
+            ch2 = page.evaluate("""() => ({txt: document.querySelector('#ansSentence').textContent, chunked: document.querySelector('#ansSentence').dataset.chunked, ls: localStorage.getItem('wfd168_chunk_mode'), on: WFDApp.isChunkOn()})""")
+            check('v2 chunk: OFF → original sentence, no separator, flag cleared', ch2['on'] is False and ch2['chunked'] == '0' and ch2['ls'] == '0' and ch2['txt'] == S1 and ' / ' not in ch2['txt'], ch2)
+            page.click('label.chunk-toggle')  # leave ON to test carry-over to next sentence
+            page.wait_for_timeout(60)
+
+            # --- 쉐도잉 toggle ---
+            page.click('#btnShadow')
+            page.wait_for_timeout(60)
+            sh1 = page.evaluate("() => ({btn: document.querySelector('#btnShadow').textContent, on: WFDApp.getShadow().on, phase: WFDApp.getShadow().phase, status: document.querySelector('#shadowStatus').textContent, hidden: document.querySelector('#shadowStatus').hidden})")
+            check('v2 shadow: ON → button becomes ■ 쉐도잉 중지 with playing status',
+                  sh1['on'] is True and sh1['btn'] == '■ 쉐도잉 중지' and sh1['hidden'] is False and ('재생 중' in sh1['status'] or '따라 말하기' in sh1['status']), sh1)
+            page.wait_for_function("WFDApp.getShadow().phase === 'pause'", timeout=3000)
+            sh2 = page.evaluate("() => ({phase: WFDApp.getShadow().phase, hasTimer: WFDApp.getShadow().hasTimer, status: document.querySelector('#shadowStatus').textContent, on: WFDApp.getShadow().on})")
+            check('v2 shadow: after utterance ends → pause phase with 3s follow-along timer scheduled',
+                  sh2['on'] is True and sh2['phase'] == 'pause' and sh2['hasTimer'] is True and '따라 말하기' in sh2['status'], sh2)
+            page.click('#btnShadow')
+            sh3 = page.evaluate("() => ({btn: document.querySelector('#btnShadow').textContent, on: WFDApp.getShadow().on, hasTimer: WFDApp.getShadow().hasTimer, hidden: document.querySelector('#shadowStatus').hidden})")
+            check('v2 shadow: OFF → button back to 🔁 쉐도잉, timer cleared, status hidden',
+                  sh3['on'] is False and sh3['hasTimer'] is False and sh3['btn'] == '🔁 쉐도잉' and sh3['hidden'] is True, sh3)
+
+            # shadow ON then move to next sentence → cleanly stopped
+            page.click('#btnShadow')
+            page.wait_for_timeout(60)
+            page.click('#btnNext')
+            page.wait_for_function("document.querySelector('#pId').textContent === '#002'")
+            page.wait_for_timeout(60)
+            sh4 = page.evaluate("() => ({on: WFDApp.getShadow().on, hasTimer: WFDApp.getShadow().hasTimer, resHidden: document.querySelector('#resultCard').hidden})")
+            check('v2 shadow: moving to next sentence stops shadowing and clears timers', sh4['on'] is False and sh4['hasTimer'] is False and sh4['resHidden'] is True, sh4)
+
+            # grade #002 wrong → re-rendered result keeps chunk ON, copy auto-opens
+            page.fill('#answerInput', 'A group meeting')
+            page.press('#answerInput', 'Enter')
+            page.wait_for_selector('#resultCard:not([hidden])')
+            page.wait_for_timeout(60)
+            r2 = page.evaluate("""() => ({on: WFDApp.isChunkOn(), checked: document.querySelector('#chunkToggle').checked, txt: document.querySelector('#ansSentence').textContent, expect: WFDLogic.chunkSentenceText(WFD_DATA[1].en), copyHidden: document.querySelector('#copyPanel').hidden, resId: document.querySelector('#resId').textContent, bm: document.querySelector('#btnBookmarkRes').textContent})""")
+            check('v2 carry-over: next sentence keeps 끊어 읽기 ON (chunked) + copy auto-opens; bookmark shows + 북마크',
+                  r2['on'] is True and r2['checked'] is True and r2['txt'] == r2['expect'] and ' / ' in r2['txt'] and r2['copyHidden'] is False and r2['resId'] == '#002 / 168' and r2['bm'] == '+ 북마크', r2)
+
+            # bookmark from result → all-168 ★ 북마크 filter
+            page.click('#btnBookmarkRes')
+            bm2 = page.evaluate("() => ({on: WFDApp.getState().items['2'].bookmarked, btn: document.querySelector('#btnBookmarkRes').textContent})")
+            check('v2 bookmark: result-screen + 북마크 toggles to ★ 북마크됨 (state.items[2])', bm2['on'] is True and bm2['btn'] == '★ 북마크됨', bm2)
+
+            # redo (다시 도전) restores SRS record but keeps the bookmark
+            page.click('#btnRedo')
+            page.wait_for_selector('#resultCard', state='hidden')
+            rd = page.evaluate("() => ({stage: WFDApp.getState().items['2'].stage, bm: WFDApp.getState().items['2'].bookmarked, btn: document.querySelector('#btnBookmark').textContent})")
+            check('v2 redo (다시 도전): restores pre-attempt SRS (stage 0) but keeps bookmark', rd['stage'] == 0 and rd['bm'] is True and rd['btn'] == '★ 북마크됨', rd)
+            page.click('#btnBackHome')
+            page.wait_for_selector('#homeDashboard:not([hidden])')
+            home_bm = page.text_content('#homeBookmarkCount')
+            check('v2 home: bookmark count reflects 2 bookmarked sentences', home_bm == '★ 북마크 2문장', home_bm)
+
+            # all 168 tab: filter chip + per-row star buttons
+            page.click('#tabAll')
+            page.wait_for_selector('#view-all:not([hidden])')
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 168")
+            flt = page.evaluate("() => ({chips: Array.from(document.querySelectorAll('#allFilters .fchip')).map(b => b.textContent), stars: document.querySelectorAll('#allList .srow .bm-star').length, onStars: document.querySelectorAll('#allList .srow .bm-star.is-on').length})")
+            check('v2 all: 10 filter chips incl. ★ 북마크 + star toggle on every row (2 active)',
+                  len(flt['chips']) == 10 and any('북마크' in c for c in flt['chips']) and flt['stars'] == 168 and flt['onStars'] == 2, flt)
+            page.click('#allFilters .fchip[data-filter="bookmark"]')
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 2")
+            bmrow = page.evaluate("() => Array.from(document.querySelectorAll('#allList .srow')).map(r => r.dataset.id)")
+            check('v2 all: ★ 북마크 filter shows only bookmarked #001 and #002', bmrow == ['1', '2'], bmrow)
+            page.click('#allList .srow[data-id="1"] button[data-act="bookmark"]')
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 1")
+            bm3 = page.evaluate("() => ({ids: Array.from(document.querySelectorAll('#allList .srow')).map(r => r.dataset.id), on1: WFDApp.getState().items['1'].bookmarked, count: document.querySelector('#homeBookmarkCount').textContent})")
+            check('v2 all: one-click star removes #001 from ★ 북마크 filter (state false, count 1)', bm3['ids'] == ['2'] and bm3['on1'] is False and bm3['count'] == '★ 북마크 1문장', bm3)
+            page.click('#allFilters .fchip[data-filter="all"]')
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 168")
+            page.click('#allList .srow[data-id="10"] button[data-act="bookmark"]')
+            page.wait_for_timeout(80)
+            bm4 = page.evaluate("() => ({on10: WFDApp.getState().items['10'].bookmarked, starred: document.querySelector('#allList .srow[data-id=\"10\"] .bm-star').classList.contains('is-on'), stayed: document.querySelectorAll('#allList .srow').length})")
+            check('v2 all: one-click star adds #010 bookmark without leaving 전체 list', bm4['on10'] is True and bm4['starred'] is True and bm4['stayed'] == 168, bm4)
+
+            # persistence after reload
+            page.reload()
+            page.wait_for_selector('#homeDashboard')
+            page.wait_for_function("document.querySelector('#homeBookmarkCount').textContent === '★ 북마크 2문장'", timeout=5000)
+            pr = page.evaluate("() => ({count: document.querySelector('#homeBookmarkCount').textContent, b2: WFDApp.getState().items['2'].bookmarked, b10: WFDApp.getState().items['10'].bookmarked, b1: WFDApp.getState().items['1'].bookmarked, chunk: WFDApp.isChunkOn(), ls: localStorage.getItem('wfd168_chunk_mode')})")
+            check('v2 persist: bookmarks (#002, #010) and 끊어 읽기 flag survive reload (localStorage)',
+                  pr['count'] == '★ 북마크 2문장' and pr['b2'] is True and pr['b10'] is True and pr['b1'] is False and pr['chunk'] is True and pr['ls'] == '1', pr)
+            check('v2 console errors == 0 (new features)', len(errors) == 0, errors)
+            ctx.close()
+
+            # ============================================================
             # 3) SCREENSHOTS with seeded realistic progress
             # ============================================================
             print('\n=== 3. SCREENSHOTS (seeded state) ===')
@@ -684,8 +871,31 @@ def main():
             print('  result screenshot state:', res_info)
             check('result: curve graph visibly sized, 4 outcome buttons, word highlights present',
                   res_info['curves'] == 2 and res_info['dot'] >= 1 and res_info['outcomeBtns'] == 4 and res_info['rectCurve']['w'] > 200 and res_info['rectCurve']['h'] > 100, res_info)
+
+            # v2: show bookmark + shadowing + chunking + copy-typing in one screenshot
+            page.click('#btnBookmarkRes')
+            page.click('label.chunk-toggle')
+            page.wait_for_timeout(60)
+            page.click('#btnShadow')
+            typed = cur_en[:max(10, int(len(cur_en) * 0.55))]
+            typed = typed[:-1] + 'x'   # one typo → red highlight, rest gray
+            page.fill('#copyInput', typed)
+            page.wait_for_function("!document.querySelector('#toast').classList.contains('is-show')", timeout=4000)
+            page.wait_for_timeout(150)
+            v2_info = page.evaluate("""() => {
+              const c = document.querySelector('#resultCard');
+              return {bm: c.querySelector('#btnBookmarkRes').textContent, shadow: c.querySelector('#btnShadow').textContent, shadowStatus: c.querySelector('#shadowStatus').textContent, chunked: c.querySelector('#ansSentence').dataset.chunked, sent: c.querySelector('#ansSentence').textContent, copyHidden: c.querySelector('#copyPanel').hidden, ok: c.querySelectorAll('#copyRef .cc.ok').length, bad: c.querySelectorAll('#copyRef .cc.bad').length, todo: c.querySelectorAll('#copyRef .cc.todo').length, overflow: document.documentElement.scrollWidth - window.innerWidth};
+            }""")
+            print('  v2 result state:', v2_info)
+            check('result-v2: bookmark/shadow/chunk/copy visible together with highlights and no overflow',
+                  v2_info['bm'] == '★ 북마크됨' and '쉐도잉 중지' in v2_info['shadow'] and v2_info['chunked'] == '1' and ' / ' in v2_info['sent']
+                  and v2_info['copyHidden'] is False and v2_info['ok'] > 0 and v2_info['bad'] == 1 and v2_info['todo'] > 0 and v2_info['overflow'] <= 1, v2_info)
             page.screenshot(path=os.path.join(DOWNLOAD_DIR, 'wfd-168-result.png'), full_page=True)
-            check('screenshot: wfd-168-result.png saved', os.path.exists(os.path.join(DOWNLOAD_DIR, 'wfd-168-result.png')))
+            page.screenshot(path=os.path.join(DOWNLOAD_DIR, 'wfd-168-result-v2.png'), full_page=True)
+            check('screenshot: wfd-168-result.png & wfd-168-result-v2.png saved',
+                  os.path.exists(os.path.join(DOWNLOAD_DIR, 'wfd-168-result.png')) and os.path.exists(os.path.join(DOWNLOAD_DIR, 'wfd-168-result-v2.png')))
+            page.click('#btnShadow')          # stop shadowing loop
+            page.click('label.chunk-toggle')  # back to plain sentence
 
             # all-tab screenshot (extra evidence, optional)
             page.click('#tabAll')
@@ -769,6 +979,16 @@ def main():
             check('mobile: result view fits width, 2-col outcome grid, curve scales',
                   m_res['overflow'] <= 1 and m_res['outcomeCols'] == 2 and m_res['curveW'] <= 390, m_res)
             page.screenshot(path=os.path.join(DOWNLOAD_DIR, 'wfd-168-mobile-result.png'), full_page=True)
+
+            # mobile: new v2 controls (copy panel, chunking) fit 390px
+            page.click('#btnCopyToggle')
+            page.wait_for_selector('#copyPanel:not([hidden])')
+            page.click('label.chunk-toggle')
+            page.wait_for_timeout(60)
+            m_v2 = page.evaluate("""() => ({overflow: document.documentElement.scrollWidth - window.innerWidth, chunked: document.querySelector('#ansSentence').dataset.chunked, todo: document.querySelectorAll('#copyRef .cc.todo').length, ok: document.querySelectorAll('#copyRef .cc.ok').length, inputW: document.querySelector('#copyInput').getBoundingClientRect().width})""")
+            check('mobile: copy panel + chunking fit 390px width, per-char spans render', m_v2['overflow'] <= 1 and m_v2['chunked'] == '1' and m_v2['todo'] > 0 and m_v2['inputW'] <= 370, m_v2)
+            page.screenshot(path=os.path.join(DOWNLOAD_DIR, 'wfd-168-mobile-result-v2.png'), full_page=True)
+            page.click('label.chunk-toggle')
 
             # mobile tabs: all 168, settings render without overflow
             page.click('#btnBackHome')
