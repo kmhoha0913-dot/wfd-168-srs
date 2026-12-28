@@ -220,10 +220,10 @@ def main():
 
             S1 = page.evaluate('() => WFD_DATA[0].en')
             S1_KO = page.evaluate('() => WFD_DATA[0].ko')
-            # shortcut Ctrl+Space calls play again → count 2
-            page.keyboard.press('Control+Space')
+            # shortcut Ctrl+R calls play again → count 2
+            page.keyboard.press('Control+r')
             page.wait_for_timeout(150)
-            check('tts: Ctrl+Space shortcut replays (playCount 2)', page.evaluate('() => WFDApp.getSession().playCount') == 2, page.evaluate('() => WFDApp.getSession().playCount'))
+            check('tts: Ctrl+R shortcut replays (playCount 2)', page.evaluate('() => WFDApp.getSession().playCount') == 2, page.evaluate('() => WFDApp.getSession().playCount'))
 
             # hint panel before grading
             page.click('#btnHint')

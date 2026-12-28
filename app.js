@@ -1655,7 +1655,10 @@
     // global keyboard shortcuts
     document.addEventListener('keydown', function (e) {
       var key = e.key;
-      if ((e.ctrlKey || e.metaKey) && (key === ' ' || key === 'Spacebar' || e.code === 'Space')) {
+      var isReplayKey = ((e.ctrlKey && !e.metaKey) || (e.altKey && !e.metaKey))
+        && !e.shiftKey
+        && (e.code === 'KeyR' || (key && key.toLowerCase() === 'r'));
+      if (isReplayKey) {
         if (ui.tab === 'home' && ui.session) {
           e.preventDefault();
           if (!ui.session.graded) playAudio();
