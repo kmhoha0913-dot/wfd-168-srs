@@ -797,7 +797,7 @@
   function copyBadgeText(count) {
     count = count || 0;
     if (count <= 0) return '암기 완료까지 ' + COPY_TARGET + '회 남음';
-    if (count < COPY_TARGET) return '암기 완료까지 ' + (COPY_TARGET - count) + '회 남음 · 완료 ' + count + '회';
+    if (count < COPY_TARGET) return '암기 완료까지 ' + (COPY_TARGET - count) + '회 남음';
     return '🎓 암기 완료 (' + count + '회 완료)';
   }
   function renderCopyRef() {
