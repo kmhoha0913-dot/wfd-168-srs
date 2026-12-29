@@ -9,8 +9,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="WFD 168 SRS">
-<title>WFD 168 SRS · GoPTE WFD 2026 W52 받아쓰기</title>
+<meta name="apple-mobile-web-app-title" content="WFD 169 SRS">
+<title>WFD 169 SRS · GoPTE WFD 2026 W52 받아쓰기</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230E3A23'/%3E%3Cpath d='M14 40 C18 22 26 18 32 18' stroke='%23D4F26A' stroke-width='5' fill='none' stroke-linecap='round'/%3E%3Cpath d='M26 42 C34 26 46 22 52 22' stroke='%23D4F26A' stroke-width='5' fill='none' stroke-linecap='round' opacity='.75'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -21,8 +21,8 @@
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">🎧</div>
         <div>
-          <h1>WFD 168 <span>SRS</span></h1>
-          <p id="brandSub">GoPTE WFD 2026 W52 · 에빙하우스 망각곡선 복습</p>
+          <h1 id="brandTitle">WFD 169 <span>SRS</span></h1>
+          <p id="brandSub">GoPTE WFD 2026 W52 · 169문장 · 에빙하우스 망각곡선 복습</p>
         </div>
       </div>
       <div class="header-actions">
@@ -34,7 +34,7 @@
     </header>
     <nav class="tabs" role="tablist" aria-label="주요 메뉴">
       <button class="tab is-active" type="button" role="tab" aria-selected="true" data-tab="home" id="tabHome">오늘</button>
-      <button class="tab" type="button" role="tab" aria-selected="false" data-tab="all" id="tabAll">전체 168</button>
+      <button class="tab" type="button" role="tab" aria-selected="false" data-tab="all" id="tabAll">전체 169</button>
       <button class="tab" type="button" role="tab" aria-selected="false" data-tab="settings" id="tabSettings">설정·동기화</button>
     </nav>
   </div>
@@ -50,7 +50,10 @@
             <p class="eyebrow" id="homeDate">· KST</p>
             <h2>오늘의 WFD 복습</h2>
           </div>
-          <span class="badge-sunday" id="sundayBadge" hidden>🛋️ 일요일 청소 모드</span>
+          <div class="hero-badges">
+            <span class="pill pill-soft" id="updateBadge" hidden></span>
+            <span class="badge-sunday" id="sundayBadge" hidden>🛋️ 일요일 청소 모드</span>
+          </div>
         </div>
         <div class="stat-chips" aria-label="오늘 할 일 요약">
           <div class="stat-chip sc-new" id="chipNew"><div class="sc-num" id="statNew">0</div><div class="sc-label">신규</div></div>
@@ -75,13 +78,13 @@
           <div class="risk-badge" id="riskBadge">✅ 망각 위험 0문장 <small>(R &lt; 목표 80%)</small></div>
         </div>
         <div class="card progress-card">
-          <p class="eyebrow">진행률 · 168문장</p>
+          <p class="eyebrow" id="progCountEyebrow">진행률 · 169문장</p>
           <div class="prow">
-            <div class="plabel"><span>학습 시작</span><span id="progStartText">0 / 168</span></div>
+            <div class="plabel"><span>학습 시작</span><span id="progStartText">0 / 169</span></div>
             <div class="bar bar-start"><i id="progStartFill" style="width:0%"></i></div>
           </div>
           <div class="prow">
-            <div class="plabel"><span>🎓 졸업 (30일+ 안정)</span><span id="progGradText">0 / 168</span></div>
+            <div class="plabel"><span>🎓 졸업 (30일+ 안정)</span><span id="progGradText">0 / 169</span></div>
             <div class="bar bar-grad"><i id="progGradFill" style="width:0%"></i></div>
           </div>
           <div class="prow">
@@ -176,8 +179,8 @@
     </div>
   </section>
 
-  <!-- ==================== ALL 168 ==================== -->
-  <section id="view-all" class="view" aria-label="전체 168문장" hidden>
+  <!-- ==================== ALL 169 ==================== -->
+  <section id="view-all" class="view" aria-label="전체 169문장" hidden>
     <div class="card all-toolbar">
       <div class="search-row">
         <input id="allSearch" type="search" placeholder="번호 / 영어 / 한국어 검색 (예: 042, library, 도서관)" aria-label="문장 검색">
@@ -188,7 +191,7 @@
         </select>
       </div>
       <div class="filter-chips" id="allFilters" role="group" aria-label="필터"></div>
-      <p class="muted small all-count" id="allCount">168문장</p>
+      <p class="muted small all-count" id="allCount">169문장</p>
     </div>
     <div id="allList" class="card sentence-list"></div>
   </section>
@@ -305,7 +308,7 @@
     </div>
 
     <p class="muted small" style="margin:14px 4px 0; line-height:1.6">
-      WFD 168 SRS — 개인 학습용 도구입니다. 문장 데이터 출처: GoPTE WFD 기출문제 2026년 52주차 (개인 학습용, 무단 배포 금지).<br>
+      WFD 169 SRS — 개인 학습용 도구입니다. 문장 데이터 출처: GoPTE WFD 기출문제 2026년 52주차 (개인 학습용, 무단 배포 금지, 2026-12-29 수시 복귀 1문장 포함).<br>
       검색엔진 노출 방지(noindex) 처리되어 있고, 기존 <b>하루 영어 298</b>과는 저장소·데이터 경로가 완전히 분리되어 있습니다.
     </p>
   </section>

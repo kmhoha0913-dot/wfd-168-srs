@@ -1,5 +1,5 @@
 /*
- * WFD 168 SRS — pure logic module
+ * WFD SRS — pure logic module
  * - Ebbinghaus forgetting-curve SRS: R(t) = exp(-t / S)
  * - interval = max(1, round(-S * ln(targetRetention)))
  * - Word-level WFD grading (case/punctuation ignored, extra words not penalised)
@@ -20,7 +20,7 @@
   var EASE_MIN = 1.3;
   var EASE_MAX = 3.2;
   var GRAD_INTERVAL = 30;       // next interval >= 30 days → Mastered (stage 5)
-  var TOTAL_DEFAULT = 168;
+  var TOTAL_DEFAULT = 169;
 
   var OUTCOMES = ['again', 'hard', 'good', 'easy'];
   var OUTCOME_KO = { again: '다시', hard: '어려움', good: '좋음', easy: '쉬움' };

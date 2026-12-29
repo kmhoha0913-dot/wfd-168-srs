@@ -1,12 +1,15 @@
-/* WFD 168 SRS — app (UI + state + TTS + sync) */
+/* WFD SRS — app (UI + state + TTS + sync) */
 (function () {
   'use strict';
 
   var L = window.WFDLogic;
   var DATA = window.WFD_DATA || [];
+  var META = window.WFD_META || {};
   var TOTAL = DATA.length || 168;
   var byId = {};
   DATA.forEach(function (d) { byId[d.id] = d; });
+  var ADDED = {};
+  (META.addedIds || []).forEach(function (id) { ADDED[id] = true; });
 
   var LS_STATE = 'wfd168_state_v2';
   var LS_SYNC = 'wfd168_sync_code';
@@ -239,7 +242,7 @@
       var nextDue = findNextDue(today);
       $('heroNote').textContent = nextDue
         ? '오늘 큐는 비었어요. 다음 복습일은 ' + L.fmtKoDate(nextDue) + ' (' + nextDue + ') — 자동으로 다시 채워져요.'
-        : (s.sunday ? '일요일 청소 모드 — 복습할 문장이 없어요. 내일 새 문장이 기다려요.' : '모든 문장을 다 익혔어요! 전체 168 탭에서 연습할 수 있어요.');
+        : (s.sunday ? '일요일 청소 모드 — 복습할 문장이 없어요. 내일 새 문장이 기다려요.' : '모든 문장을 다 익혔어요! 전체 ' + TOTAL + ' 탭에서 연습할 수 있어요.');
     }
 
     // avg retention & risk
@@ -267,7 +270,7 @@
     // estimate
     if (s.estimate.done) {
       $('estDate').textContent = '완주! 🎉';
-      $('estSub').textContent = '168문장 모두 학습 시작';
+      $('estSub').textContent = TOTAL + '문장 모두 학습 시작';
     } else {
       $('estDate').textContent = L.fmtLongKoDate(s.estimate.dateKey);
       $('estSub').textContent = '· 약 ' + s.estimate.weeks + '주 (주 6일 × 하루 ' + sS.newPerDay + '문장' + (sS.sundayCleanup ? ', 일요일 휴식' : '') + ')';
@@ -1332,6 +1335,7 @@
         if (r != null && r < target) pill += '<span class="spill st-risk">망각 위험</span>';
         if (rec.nextDue) dueTxt = (rec.nextDue <= today ? '오늘 복습' : '다음 복습 ' + L.fmtShortDate(rec.nextDue)) + ' · +' + (rec.interval || 0) + '일 간격';
       }
+      if (ADDED[x.id]) pill += '<span class="spill st-grad">수시 복귀</span>';
       var pct = r == null ? null : Math.round(r * 100);
       var bucket = L.retentionBucket(r);
       var gauge = r == null
@@ -1755,7 +1759,7 @@
     reader.onload = function () {
       try {
         var obj = JSON.parse(String(reader.result));
-        if (!obj || typeof obj !== 'object' || !obj.items || typeof obj.items !== 'object') throw new Error('WFD 168 백업 JSON 형식이 아니에요');
+        if (!obj || typeof obj !== 'object' || !obj.items || typeof obj.items !== 'object') throw new Error('WFD 백업 JSON 형식이 아니에요');
         var res = L.mergeStates(state, obj, TOTAL);
         state = res.state;
         state.total = TOTAL;
@@ -1782,7 +1786,7 @@
         resetArmed = true;
         btn.classList.add('is-armed');
         btn.textContent = '정말 초기화할까요? 다시 누르기';
-        $('resetMsg').textContent = '한 번 더 누르면 168문장 학습 기록이 모두 지워집니다. (설정·동기화 코드는 유지)';
+        $('resetMsg').textContent = '한 번 더 누르면 ' + TOTAL + '문장 학습 기록이 모두 지워집니다. (설정·동기화 코드는 유지)';
         $('resetMsg').classList.remove('err');
         clearTimeout(resetTimer);
         resetTimer = setTimeout(function () {
@@ -2052,7 +2056,31 @@
   /* ============================================================
    *  INIT
    * ============================================================ */
+  function applyMeta() {
+    var weekLabel = String(META.week || '').replace('-W', ' W');
+    var titleEl = document.getElementById('brandTitle');
+    if (titleEl) titleEl.innerHTML = 'WFD ' + TOTAL + ' <span>SRS</span>';
+    var subEl = document.getElementById('brandSub');
+    if (subEl) subEl.textContent = 'GoPTE WFD ' + (weekLabel || '2026 W52') + ' · ' + TOTAL + '문장 · 에빙하우스 망각곡선 복습';
+    document.title = 'WFD ' + TOTAL + ' SRS · GoPTE WFD ' + (weekLabel || '2026 W52') + ' 받아쓰기';
+    var apple = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+    if (apple) apple.setAttribute('content', 'WFD ' + TOTAL + ' SRS');
+    var tabAll = document.getElementById('tabAll');
+    if (tabAll) tabAll.textContent = '전체 ' + TOTAL;
+    var progEyebrow = document.getElementById('progCountEyebrow');
+    if (progEyebrow) progEyebrow.textContent = '진행률 · ' + TOTAL + '문장';
+    var viewAll = document.getElementById('view-all');
+    if (viewAll) viewAll.setAttribute('aria-label', '전체 ' + TOTAL + '문장');
+    var badge = document.getElementById('updateBadge');
+    if (badge && META.updateShort) {
+      badge.textContent = META.updateShort;
+      badge.title = META.update || '';
+      badge.hidden = false;
+    }
+  }
+
   function init() {
+    applyMeta();
     initEvents();
     initSync();
     applyTheme();

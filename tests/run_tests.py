@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""WFD 168 SRS — end-to-end test runner (Playwright + local HTTP server).
+"""WFD 169 SRS — end-to-end test runner (Playwright + local HTTP server).
 
 Covers:
-  1. PDF-extracted data validation (168 items, ids 1..168, en/ko present, no noise)
+  1. Data validation (169 items = PDF-extracted 168 + 2026-12-29 수시 복귀 #169, ids 1..169, en/ko present, no noise, existing 168 unchanged)
   2. Logic unit tests (grading + Ebbinghaus forgetting curve SRS + queue + merge)
   3. UI flow on desktop (practice, grading, 4 outcome buttons, quick-fix, redo, tabs, settings)
   4. Firebase sync round-trip on separate sync/wfd168_<code> path + cross-device pull
@@ -10,6 +10,7 @@ Covers:
   6. Screenshots saved to /workspace/downloads: wfd-168-desktop.png, wfd-168-mobile.png, wfd-168-result.png
 """
 import functools
+import hashlib
 import http.server
 import json
 import os
@@ -109,7 +110,7 @@ def main():
             data = page.evaluate(r"""() => {
               const d = window.WFD_DATA || [], meta = window.WFD_META || {};
               const out = {len: d.length, idsOk: true, empty: [], noise: [], koHangul: true, enHangul: false, cap: true, dot: true, dupEn: 0, meta};
-              out.idsOk = d.map(x => x.id).join(',') === Array.from({length: 168}, (_, i) => i + 1).join(',');
+              out.idsOk = d.map(x => x.id).join(',') === Array.from({length: d.length}, (_, i) => i + 1).join(',');
               const noise = /gopte\.co|PDF-a6ac|\/ 10|^#\d/;
               const hangul = /[\uac00-\ud7a3]/;
               const ens = new Set();
@@ -125,8 +126,8 @@ def main():
               }
               return out;
             }""")
-            check('data: 168 items', data['len'] == 168, data['len'])
-            check('data: ids 1..168 consecutive & unique', data['idsOk'])
+            check('data: 169 items', data['len'] == 169, data['len'])
+            check('data: ids 1..169 consecutive & unique', data['idsOk'])
             check('data: every item has non-empty en & ko', not data['empty'], data['empty'])
             check('data: no URL/page-noise mixed in', not data['noise'], data['noise'])
             check('data: ko contains hangul & en has none', data['koHangul'] and not data['enHangul'])
@@ -136,10 +137,19 @@ def main():
             if ITEMS_JSON and os.path.exists(ITEMS_JSON):
                 extracted = json.load(open(ITEMS_JSON, encoding='utf-8'))
                 check('data: data.js identical to pymupdf extraction JSON', page_data == extracted)
-            check('data: meta marks personal-study / count 168', data['meta'].get('count') == 168 and '개인 학습용' in data['meta'].get('note', ''))
+            check('data: meta marks personal-study / count 169', data['meta'].get('count') == 169 and '개인 학습용' in data['meta'].get('note', ''))
+            first168_sha = hashlib.sha256(json.dumps(page_data[:168], ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
+            check('data: existing 168 items unchanged (id/en/ko matches pre-update baseline)',
+                  first168_sha == 'b10224da8a0a8cd6dd43f0990602380c78b06b5247a5c5f8ae20e62bc9a32e06', first168_sha)
+            check('data: #169 is the 2026-12-29 GoPTE 수시 복귀 sentence with Korean translation',
+                  page_data[-1]['id'] == 169
+                  and page_data[-1]['en'] == 'The design of modern cities is a challenge for urban planners.'
+                  and len(page_data[-1]['ko'].strip()) > 0, page_data[-1])
+            g169 = page.evaluate("""() => { const d = WFD_DATA.find(x => x.id === 169); const g = WFDLogic.grade(d.en, d.en); return {acc: g.accuracy, wrong: g.wrong, total: g.total, cap: g.firstCapital, dot: g.endsPeriod}; }""")
+            check('data: #169 grades 100% (11 words) via WFDLogic.grade', g169['acc'] == 1 and g169['wrong'] == 0 and g169['total'] == 11 and g169['cap'] and g169['dot'], g169)
             sample = page_data[0]
             print('  sample #001:', sample['en'], '/', sample['ko'])
-            print('  sample #168:', page_data[-1]['en'], '/', page_data[-1]['ko'])
+            print('  sample #169:', page_data[-1]['en'], '/', page_data[-1]['ko'])
 
             page.add_script_tag(url=BASE + 'tests/logic_tests.js')
             logic_results = page.evaluate('() => window.runLogicTests(window.WFDLogic)')
@@ -148,6 +158,77 @@ def main():
                 print(('  PASS  ' if r['ok'] else '  FAIL  ') + r['name'] + ((' — ' + r.get('detail', '')) if not r['ok'] else ''))
             check(f'logic: {len(logic_results)} unit tests all pass', len(failed) == 0, failed)
             check('console errors == 0 (initial load)', len(errors) == 0, errors)
+            ctx.close()
+
+            # ============================================================
+            # 1B) NEW SENTENCE #169 (2026-12-29 수시 복귀) + LEGACY STATE MIGRATION
+            # ============================================================
+            print('\n=== 1B. NEW SENTENCE #169 ===')
+            ctx = browser.new_context(viewport={'width': 1280, 'height': 900})
+            ctx.add_init_script(TTS_STUB)
+            page = ctx.new_page()
+            errors = []
+            attach_errors(page, errors)
+            page.goto(BASE)
+            page.wait_for_selector('#homeDashboard')
+            meta_ui = page.evaluate("""() => ({
+              brand: document.querySelector('#brandTitle').textContent.trim(),
+              sub: document.querySelector('#brandSub').textContent,
+              tabAll: document.querySelector('#tabAll').textContent,
+              progEyebrow: document.querySelector('#progCountEyebrow').textContent,
+              badge: document.querySelector('#updateBadge').textContent,
+              badgeHidden: document.querySelector('#updateBadge').hidden,
+              badgeTitle: document.querySelector('#updateBadge').title,
+              docTitle: document.title,
+              prog: document.querySelector('#progStartText').textContent
+            })""")
+            check('1B ui: title/tab/count text updated to 169 + 12/29 update badge shown',
+                  meta_ui['brand'] == 'WFD 169 SRS' and meta_ui['tabAll'] == '전체 169'
+                  and meta_ui['progEyebrow'] == '진행률 · 169문장' and meta_ui['prog'] == '0 / 169'
+                  and meta_ui['badgeHidden'] is False and '12/29' in meta_ui['badge'] and '169' in meta_ui['docTitle']
+                  and '169문장' in meta_ui['sub'], meta_ui)
+
+            # legacy 168-total localStorage state must survive: item #1 record kept, #169 starts fresh
+            page.evaluate("""() => {
+              const L = window.WFDLogic, now = Date.now();
+              const st = {v: 2, total: 168, settings: L.mergeSettings(null), settingsUpdatedAt: 0, items: {}};
+              st.items['1'] = {stage: 2, stability: 10.35, ease: 2.3, reps: 2, wrongCount: 0, lastReviewedAt: now, nextDue: L.kstDateKey(now + 86400000), interval: 2, firstAt: now, lastAt: now, lastResult: 'good', bookmarked: true, copyPracticeCount: 1, updatedAt: now};
+              localStorage.setItem('wfd168_state_v2', JSON.stringify(st));
+              localStorage.removeItem('wfd168_sync_code');
+            }""")
+            page.reload()
+            page.wait_for_selector('#homeDashboard')
+            mig = page.evaluate("""() => { const st = WFDApp.getState(); return {total: st.total, keys: Object.keys(st.items).length, i1: st.items['1'], i169: WFDLogic.recFor(st, 169), prog: document.querySelector('#progStartText').textContent}; }""")
+            check('1B migration: old total=168 state keeps #1 record/bookmark, total→169, #169 is fresh (stage 0)',
+                  mig['total'] == 169 and mig['keys'] == 1 and mig['i1']['stage'] == 2 and mig['i1']['bookmarked'] is True
+                  and mig['i169']['stage'] == 0 and mig['prog'] == '1 / 169', mig)
+
+            # all tab: #169 row with 수시 복귀 badge, search, and single practice grading
+            page.click('#tabAll')
+            page.wait_for_selector('#view-all:not([hidden])')
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 169")
+            r169 = page.evaluate("""() => { const r = document.querySelector('#allList .srow[data-id="169"]'); return r ? {id: r.dataset.id, en: r.querySelector('.sen').textContent, top: r.querySelector('.srow-top').textContent} : null; }""")
+            check('1B all: #169 row rendered with 수시 복귀 badge',
+                  r169 is not None and r169['en'] == 'The design of modern cities is a challenge for urban planners.' and '수시 복귀' in r169['top'], r169)
+            page.fill('#allSearch', 'modern cities')
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 1")
+            check('1B all: search "modern cities" finds only #169', page.get_attribute('#allList .srow', 'data-id') == '169')
+            page.click('#allList .srow[data-id="169"] .sen')
+            page.wait_for_selector('#practiceView:not([hidden])')
+            check('1B practice: #169 opens as single practice', page.text_content('#pId') == '#169' and page.text_content('#pIndex') == '1 / 1')
+            page.click('#btnPlay')
+            page.wait_for_timeout(250)
+            page.fill('#answerInput', 'The design of modern cities is a challenge for urban planners.')
+            page.press('#answerInput', 'Enter')
+            page.wait_for_selector('#resultCard:not([hidden])')
+            page.wait_for_timeout(80)
+            r169_res = page.evaluate("""() => { const c = document.querySelector('#resultCard'); return {resId: c.querySelector('#resId').textContent, pct: c.querySelector('.score-ring span').textContent, ko: c.querySelector('#ansKo').textContent, stage: WFDApp.getState().items['169'].stage, result: WFDApp.getState().items['169'].lastResult}; }""")
+            check('1B practice: #169 exact answer → 100%, #169 / 169, Korean shown, SRS record saved',
+                  r169_res['resId'] == '#169 / 169' and r169_res['pct'] == '100%' and len(r169_res['ko']) > 0
+                  and r169_res['stage'] == 2 and r169_res['result'] == 'easy', r169_res)
+            page.click('#btnBackHome')
+            page.wait_for_selector('#homeDashboard:not([hidden])')
+            check('1B console errors == 0', len(errors) == 0, errors)
             ctx.close()
 
             # ============================================================
@@ -187,10 +268,12 @@ def main():
               sundayHidden: document.querySelector('#sundayBadge').hidden
             })""")
             print('  home:', {k: home[k] for k in ('statNew', 'btn', 'est', 'avg', 'risk', 'curveSvg', 'curveLines')})
-            check('home: today date KST displayed', today_info['today'] in home['date'] or home['date'].startswith('2026년 12월 28일'))
-            check('home: fresh queue new=5 (Mon)', home['statNew'] == ('0' if today_info['sun'] else '5'), home['statNew'])
+            today_disp = page.evaluate("() => WFDLogic.fmtLongKoDate(WFDLogic.kstDateKey())")
+            est_expected = page.evaluate("() => { const L = WFDLogic, st = WFDApp.getState(); return L.fmtLongKoDate(L.estimateFinish(st, L.kstDateKey(), st.settings).dateKey); }")
+            check('home: today date KST displayed', today_disp in home['date'], (today_disp, home['date']))
+            check('home: fresh queue new=5', home['statNew'] == ('0' if today_info['sun'] else '5'), home['statNew'])
             check('home: start button shows today count', '오늘의 세션 시작' in home['btn'] and '문장' in home['btn'], home['btn'])
-            check('home: estimated finish date 2027년 2월 4일', '2027년 2월 4일' in home['est'], home['est'])
+            check('home: estimated finish date matches WFDLogic.estimateFinish (169 new, 5/day)', est_expected in home['est'], (est_expected, home['est']))
             check('home: avg retention placeholder shows —', '—' in home['avg'], home['avg'])
             check('home: forgetting-curve chart rendered (2 line curves + target)', home['curveSvg'] == 1 and home['curveLines'] == 2 and home['target'] == 1, home)
             check('home: curve explainer mentions R(t)=e^(−t/S)', 'e^(−t/S)' in home['explain'], home['explain'])
@@ -344,7 +427,7 @@ def main():
             # --- persistence after reload ---
             page.reload()
             page.wait_for_selector('#homeDashboard')
-            page.wait_for_function("document.querySelector('#progStartText').textContent.indexOf('1 / 168') === 0")
+            page.wait_for_function("document.querySelector('#progStartText').textContent.indexOf('1 / 169') === 0")
             after_reload = page.evaluate("""() => ({
               prog: document.querySelector('#progStartText').textContent,
               statDone: document.querySelector('#statDone').textContent,
@@ -356,7 +439,7 @@ def main():
               ls: JSON.parse(localStorage.getItem('wfd168_state_v2')).items['1'].stage
             })""")
             check('persist: progress/retention survive reload (localStorage)',
-                  after_reload['prog'] == '1 / 168' and after_reload['statDone'] == '1' and after_reload['ls'] == 2 and after_reload['rec']['stage'] == 2,
+                  after_reload['prog'] == '1 / 169' and after_reload['statDone'] == '1' and after_reload['ls'] == 2 and after_reload['rec']['stage'] == 2,
                   after_reload)
             check('home: avg retention now shows a % value & curve explainer uses current avg S',
                   '%' in after_reload['avg'] and after_reload['statNew'] == '4', after_reload)
@@ -398,10 +481,10 @@ def main():
             home2 = page.evaluate("() => ({statNew: document.querySelector('#statNew').textContent, statDone: document.querySelector('#statDone').textContent, btn: document.querySelector('#btnStartSession').textContent, note: document.querySelector('#heroNote').textContent})")
             check('home: after 5 new today → 신규 0, 오늘 완료 5, CTA disabled', home2['statNew'] == '0' and home2['statDone'] == '5' and '끝' in home2['btn'] and page.is_disabled('#btnStartSession'), home2)
 
-            # --- ALL 168 tab ---
+            # --- ALL 169 tab ---
             page.click('#tabAll')
             page.wait_for_selector('#view-all:not([hidden])')
-            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 168")
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 169")
             all_info = page.evaluate("""() => ({
               rows: document.querySelectorAll('#allList .srow').length,
               bars: document.querySelectorAll('#allList .ret-bar i').length,
@@ -413,21 +496,21 @@ def main():
               firstVal: document.querySelector('#allList .srow .ret-val').textContent
             })""")
             print('  all tab:', {k: all_info[k] for k in ('rows', 'bars', 'green', 'yellow', 'red')}, 'filters:', all_info['filters'])
-            check('all: 168 rows & each has a retention gauge bar', all_info['rows'] == 168 and all_info['bars'] == 168)
+            check('all: 169 rows & each has a retention gauge bar', all_info['rows'] == 169 and all_info['bars'] == 169)
             check('all: retention gauge bars colored green for freshly reviewed items (5)', all_info['green'] == 5, all_info)
             check('all: 10 filter chips (incl. ★ 북마크) with counts', len(all_info['filters']) == 10 and all(re.search(r'\d+$', f) for f in all_info['filters']), all_info['filters'])
 
             page.fill('#allSearch', 'library')
-            page.wait_for_function("document.querySelectorAll('#allList .srow').length < 168")
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length < 169")
             n_search = page.locator('#allList .srow').count()
             all_contain = page.evaluate("() => Array.from(document.querySelectorAll('#allList .srow .sen')).every(e => e.textContent.toLowerCase().includes('library'))")
-            check('all: search filters rows (library) and all matches contain it', 0 < n_search < 168 and all_contain, n_search)
+            check('all: search filters rows (library) and all matches contain it', 0 < n_search < 169 and all_contain, n_search)
             page.fill('#allSearch', '도서관')
             page.wait_for_function("document.querySelectorAll('#allList .srow').length > 0")
             n_ko = page.locator('#allList .srow').count()
-            check('all: Korean search works (도서관)', 0 < n_ko < 168, n_ko)
+            check('all: Korean search works (도서관)', 0 < n_ko < 169, n_ko)
             page.fill('#allSearch', '')
-            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 168")
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 169")
 
             # filter: vuln
             page.click('#allFilters .fchip[data-filter="vuln"]')
@@ -438,7 +521,7 @@ def main():
             page.wait_for_selector('#allList .empty-list')
             check('all: 졸업 filter empty state message', '조건에 맞는' in page.text_content('#allList .empty-list'))
             page.click('#allFilters .fchip[data-filter="all"]')
-            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 168")
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 169")
 
             # sort: risk (R lowest first)
             page.select_option('#allSort', 'risk')
@@ -538,14 +621,14 @@ def main():
             attach_errors(page2, errors2)
             page2.goto(BASE + '?sync=' + sync_code)
             try:
-                page2.wait_for_function("document.querySelector('#progStartText').textContent.indexOf('4 / 168') === 0", timeout=15000)
+                page2.wait_for_function("document.querySelector('#progStartText').textContent.indexOf('4 / 169') === 0", timeout=15000)
             except Exception:
                 print('  DEBUG page2 errors:', errors2)
                 print('  DEBUG page2 state:', page2.evaluate("() => ({prog: document.querySelector('#progStartText').textContent, keys: Object.keys(WFDApp.getState().items).length, stages: Object.fromEntries(Object.entries(WFDApp.getState().items).map(([k,v]) => [k, v.stage])), syncCode: localStorage.getItem('wfd168_sync_code'), chip: document.querySelector('#headerSyncChip').dataset.state, msg: document.querySelector('#syncMsg').textContent, ls: localStorage.getItem('wfd168_state_v2').slice(0, 200)})"))
                 raise
             pulled = page2.evaluate("() => ({prog: document.querySelector('#progStartText').textContent, rec: WFDApp.getState().items['1'], chip: document.querySelector('#headerSyncChip').dataset.state, url: location.href})")
-            check('sync: second device with ?sync= pulls merged state (progress 4/168, item#1 stage 2, connected)',
-                  pulled['prog'] == '4 / 168' and pulled['rec']['stage'] == 2 and pulled['chip'] == 'ok' and ('sync=' + sync_code) in pulled['url'], pulled)
+            check('sync: second device with ?sync= pulls merged state (progress 4/169, item#1 stage 2, connected)',
+                  pulled['prog'] == '4 / 169' and pulled['rec']['stage'] == 2 and pulled['chip'] == 'ok' and ('sync=' + sync_code) in pulled['url'], pulled)
             check('sync: console errors == 0 on second device', len(errors2) == 0, errors2)
             ctx2.close()
 
@@ -558,7 +641,7 @@ def main():
             tmp_path = os.path.join(DOWNLOAD_DIR, '_test_exported.json')
             dl_obj.save_as(tmp_path)
             exported = json.load(open(tmp_path, encoding='utf-8'))
-            check('backup: JSON export downloads wfd168-backup-*.json with 168-id item map & settings',
+            check('backup: JSON export downloads wfd168-backup-*.json with 169-id item map & settings',
                   fname.startswith('wfd168-backup-') and fname.endswith('.json') and exported.get('app') == 'wfd168' and exported['items']['1']['stage'] == 2, fname)
             now_ms = int(time.time() * 1000) + 500000
             exported['items']['50'] = {'stage': 2, 'stability': 10.35, 'ease': 2.3, 'reps': 2, 'wrongCount': 0, 'lastReviewedAt': now_ms, 'nextDue': today_info['p3'], 'interval': 2, 'firstAt': now_ms, 'lastAt': now_ms, 'lastResult': 'good', 'updatedAt': now_ms}
@@ -574,7 +657,7 @@ def main():
             page.click('#btnReset')
             page.wait_for_function("document.querySelector('#resetMsg').textContent.indexOf('초기화했어요') >= 0")
             rst = page.evaluate("() => ({s1: WFDApp.getState().items['1'].stage, s50: WFDApp.getState().items['50'].stage, set: WFDApp.getState().settings.targetRetention, prog: document.querySelector('#progStartText').textContent})")
-            check('reset: second click wipes all progress (stage 0) while settings & sync code stay', rst['s1'] == 0 and rst['s50'] == 0 and rst['set'] == 0.8 and rst['prog'] == '0 / 168', rst)
+            check('reset: second click wipes all progress (stage 0) while settings & sync code stay', rst['s1'] == 0 and rst['s50'] == 0 and rst['set'] == 0.8 and rst['prog'] == '0 / 169', rst)
             page.wait_for_timeout(1200)  # let reset push to server
             remote_after = fb_get(sync_code)
             remote_after_items = items_dict(remote_after.get('items'))
@@ -638,7 +721,7 @@ def main():
                 overflow: document.documentElement.scrollWidth - window.innerWidth
               };
             }""")
-            check('v2 result: shows #001 / 168 + ★ 북마크됨 + 정답/해석', r0['resId'] == '#001 / 168' and r0['bm'] == '★ 북마크됨' and r0['sent'] == S1 and r0['ko'] == S1_KO, r0)
+            check('v2 result: shows #001 / 169 + ★ 북마크됨 + 정답/해석', r0['resId'] == '#001 / 169' and r0['bm'] == '★ 북마크됨' and r0['sent'] == S1 and r0['ko'] == S1_KO, r0)
             check('v2 copy: panel auto-opens on a wrong answer (<100%) with 2회 badge', r0['pct'] == '40%' and r0['copyHidden'] is False and r0['badge'] == '암기 완료까지 2회 남음' and '따라 치기 닫기' in r0['toggleTxt'], r0)
             check('v2 result: 쉐도잉 / 끊어 읽기 / 다시 도전 controls present, no overflow', r0['shadowTxt'] == '🔁 쉐도잉' and '다시 도전' in r0['redoTxt'] and r0['chunkChecked'] is False and r0['overflow'] <= 1, r0)
 
@@ -721,9 +804,9 @@ def main():
             page.wait_for_timeout(60)
             r2 = page.evaluate("""() => ({on: WFDApp.isChunkOn(), checked: document.querySelector('#chunkToggle').checked, txt: document.querySelector('#ansSentence').textContent, expect: WFDLogic.chunkSentenceText(WFD_DATA[1].en), copyHidden: document.querySelector('#copyPanel').hidden, resId: document.querySelector('#resId').textContent, bm: document.querySelector('#btnBookmarkRes').textContent})""")
             check('v2 carry-over: next sentence keeps 끊어 읽기 ON (chunked) + copy auto-opens; bookmark shows + 북마크',
-                  r2['on'] is True and r2['checked'] is True and r2['txt'] == r2['expect'] and ' / ' in r2['txt'] and r2['copyHidden'] is False and r2['resId'] == '#002 / 168' and r2['bm'] == '+ 북마크', r2)
+                  r2['on'] is True and r2['checked'] is True and r2['txt'] == r2['expect'] and ' / ' in r2['txt'] and r2['copyHidden'] is False and r2['resId'] == '#002 / 169' and r2['bm'] == '+ 북마크', r2)
 
-            # bookmark from result → all-168 ★ 북마크 filter
+            # bookmark from result → all-169 ★ 북마크 filter
             page.click('#btnBookmarkRes')
             bm2 = page.evaluate("() => ({on: WFDApp.getState().items['2'].bookmarked, btn: document.querySelector('#btnBookmarkRes').textContent})")
             check('v2 bookmark: result-screen + 북마크 toggles to ★ 북마크됨 (state.items[2])', bm2['on'] is True and bm2['btn'] == '★ 북마크됨', bm2)
@@ -738,13 +821,13 @@ def main():
             home_bm = page.text_content('#homeBookmarkCount')
             check('v2 home: bookmark count reflects 2 bookmarked sentences', home_bm == '★ 북마크 2문장', home_bm)
 
-            # all 168 tab: filter chip + per-row star buttons
+            # all 169 tab: filter chip + per-row star buttons
             page.click('#tabAll')
             page.wait_for_selector('#view-all:not([hidden])')
-            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 168")
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 169")
             flt = page.evaluate("() => ({chips: Array.from(document.querySelectorAll('#allFilters .fchip')).map(b => b.textContent), stars: document.querySelectorAll('#allList .srow .bm-star').length, onStars: document.querySelectorAll('#allList .srow .bm-star.is-on').length})")
             check('v2 all: 10 filter chips incl. ★ 북마크 + star toggle on every row (2 active)',
-                  len(flt['chips']) == 10 and any('북마크' in c for c in flt['chips']) and flt['stars'] == 168 and flt['onStars'] == 2, flt)
+                  len(flt['chips']) == 10 and any('북마크' in c for c in flt['chips']) and flt['stars'] == 169 and flt['onStars'] == 2, flt)
             page.click('#allFilters .fchip[data-filter="bookmark"]')
             page.wait_for_function("document.querySelectorAll('#allList .srow').length === 2")
             bmrow = page.evaluate("() => Array.from(document.querySelectorAll('#allList .srow')).map(r => r.dataset.id)")
@@ -754,11 +837,11 @@ def main():
             bm3 = page.evaluate("() => ({ids: Array.from(document.querySelectorAll('#allList .srow')).map(r => r.dataset.id), on1: WFDApp.getState().items['1'].bookmarked, count: document.querySelector('#homeBookmarkCount').textContent})")
             check('v2 all: one-click star removes #001 from ★ 북마크 filter (state false, count 1)', bm3['ids'] == ['2'] and bm3['on1'] is False and bm3['count'] == '★ 북마크 1문장', bm3)
             page.click('#allFilters .fchip[data-filter="all"]')
-            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 168")
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 169")
             page.click('#allList .srow[data-id="10"] button[data-act="bookmark"]')
             page.wait_for_timeout(80)
             bm4 = page.evaluate("() => ({on10: WFDApp.getState().items['10'].bookmarked, starred: document.querySelector('#allList .srow[data-id=\"10\"] .bm-star').classList.contains('is-on'), stayed: document.querySelectorAll('#allList .srow').length})")
-            check('v2 all: one-click star adds #010 bookmark without leaving 전체 list', bm4['on10'] is True and bm4['starred'] is True and bm4['stayed'] == 168, bm4)
+            check('v2 all: one-click star adds #010 bookmark without leaving 전체 list', bm4['on10'] is True and bm4['starred'] is True and bm4['stayed'] == 169, bm4)
 
             # persistence after reload
             page.reload()
@@ -776,15 +859,17 @@ def main():
             print('\n=== 3. SCREENSHOTS (seeded state) ===')
             SEED_JS = r"""() => {
               const L = window.WFDLogic;
-              const st = L.emptyState(168);
+              const st = L.emptyState(169);
               st.settings = L.mergeSettings({newPerDay: 5, targetRetention: 0.8, sundayCleanup: true, ttsSpeed: 1.0, ttsAccent: 'US', theme: 'light'});
               const DAY = 86400000, now = Date.now();
-              const start = now - 20 * DAY;
+              const todayKey0 = L.kstDateKey(now);
+              // Anchor the 18 simulated days at 11:00 KST ending 3 days ago, so the seed is deterministic at any time of day
+              const start = Date.parse(todayKey0 + 'T11:00:00+09:00') - 20 * DAY;
               const outcomes = ['good','good','good','easy','good','hard','good','good','again','easy','good','good','easy','good','hard','good'];
               let k = 0;
               // simulate until 2 days ago so some reviews are overdue today (retention fell below target → yellow/red gauges, risk badge > 0)
               for (let d = 0; d < 18; d++) {
-                const ms = start + d * DAY + 11 * 3600 * 1000;
+                const ms = start + d * DAY;
                 const today = L.kstDateKey(ms);
                 const q = L.buildQueue(st, today, ms, st.settings);
                 q.ids.slice(0, 12).forEach(id => {
@@ -815,7 +900,7 @@ def main():
             page.wait_for_selector('#homeDashboard')
             seeded_n = page.evaluate(SEED_JS)
             page.reload()
-            page.wait_for_function("document.querySelector('#progStartText').textContent.indexOf('/ 168') > 0 && document.querySelector('#progStartText').textContent.indexOf('0 / 168') < 0")
+            page.wait_for_function("document.querySelector('#progStartText').textContent.indexOf('/ 169') > 0 && document.querySelector('#progStartText').textContent.indexOf('0 / 169') < 0")
             seed_summary = page.evaluate("""() => ({
               prog: document.querySelector('#progStartText').textContent,
               grad: document.querySelector('#progGradText').textContent,
@@ -990,12 +1075,12 @@ def main():
             page.screenshot(path=os.path.join(DOWNLOAD_DIR, 'wfd-168-mobile-result-v2.png'), full_page=True)
             page.click('label.chunk-toggle')
 
-            # mobile tabs: all 168, settings render without overflow
+            # mobile tabs: all 169, settings render without overflow
             page.click('#btnBackHome')
             page.click('#tabAll')
-            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 168")
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 169")
             m_all = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
-            check('mobile: all-168 tab no horizontal overflow', m_all <= 1, m_all)
+            check('mobile: all-169 tab no horizontal overflow', m_all <= 1, m_all)
             page.click('#tabSettings')
             page.wait_for_selector('#view-settings:not([hidden])')
             m_set = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")

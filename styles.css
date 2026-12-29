@@ -233,6 +233,7 @@ h2, h3{ letter-spacing: -.01em; }
 /* ---------- home ---------- */
 .hero{ padding: 20px; }
 .hero-top{ display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.hero-badges{ display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
 .hero-top h2{ margin: 0; font-size: 22px; }
 .badge-sunday{ background: var(--warn-bg); color: var(--warn-ink); font-size: 11.5px; font-weight: 700; padding: 5px 10px; border-radius: 999px; white-space: nowrap; }
 .stat-chips{

@@ -1,7 +1,8 @@
-/* GoPTE WFD 2026 W52 — 168 sentences (개인 학습용, 개인 학습 도구 전용)
+/* GoPTE WFD 2026 W52 — 169 sentences (개인 학습용, 개인 학습 도구 전용)
  * Extracted verbatim from the user-provided GoPTE PDF (#001~#168).
+ * + 2026-12-29 GoPTE 수시 업데이트 복귀 1문장 (#169).
  * Do not redistribute. */
-window.WFD_META = {"title": "GoPTE WFD 기출문제 2026년 52주차", "count": 168, "source": "GoPTE WFD 2026 W52 PDF (개인 학습용)", "week": "2026-W52", "note": "개인 학습용 데이터 · 무단 배포 금지"};
+window.WFD_META = {"title": "GoPTE WFD 기출문제 2026년 52주차", "count": 169, "source": "GoPTE WFD 2026 W52 PDF (개인 학습용)", "week": "2026-W52", "note": "개인 학습용 데이터 · 무단 배포 금지", "updated": "2026-12-29", "update": "2026-12-29 수시 업데이트 · 복귀 1문장 (#169)", "updateShort": "12/29 수시 +1 복귀", "addedIds": [169]};
 window.WFD_DATA = [
   {"id": 1, "en": "A good architectural structure should be useful, durable and beautiful.", "ko": "좋은 건축 구조는 유용하고 내구성이 뛰어나며 아름다워야 합니다."},
   {"id": 2, "en": "A group meeting will be held tomorrow in the library conference room.", "ko": "내일 도서관 회의실에서 그룹 회의가 열립니다."},
@@ -170,5 +171,6 @@ window.WFD_DATA = [
   {"id": 165, "en": "Textile manufacturing plays a large role in improving economies.", "ko": "섬유 제조업은 경제를 개선하는 데 큰 역할을 합니다."},
   {"id": 166, "en": "The chemistry building is located near the entrance to the campus.", "ko": "화학 건물은 캠퍼스 입구 근처에 있습니다."},
   {"id": 167, "en": "You should be part of the team.", "ko": "당신도 팀의 일원이 되어야 합니다."},
-  {"id": 168, "en": "The university requires all new students to attend an orientation session before classes begin.", "ko": "대학에서는 모든 신입생이 수업 시작 전에 오리엔테이션에 참석할 것을 의무화하고 있습니다."}
+  {"id": 168, "en": "The university requires all new students to attend an orientation session before classes begin.", "ko": "대학에서는 모든 신입생이 수업 시작 전에 오리엔테이션에 참석할 것을 의무화하고 있습니다."},
+  {"id": 169, "en": "The design of modern cities is a challenge for urban planners.", "ko": "현대 도시의 설계는 도시 계획가들에게 큰 과제이다."}
 ];
