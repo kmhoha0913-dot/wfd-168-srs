@@ -537,6 +537,50 @@
       eq(L.chunkSentence('Short two words').join(' '), 'Short two words');
     });
 
+    /* ---------------- excluded sentences (2026-12-31 정기 제외) ---------------- */
+    test('excluded: buildQueue skips excluded ids completely (due, new, Sunday extra)', function () {
+      var st = sampleState();
+      var ex = { 2: true, 4: true, 7: true };
+      var q = L.buildQueue(st, TODAY, T0, { newPerDay: 5, targetRetention: 0.8, sundayCleanup: true }, ex);
+      assert(q.ids.indexOf(2) < 0, 'due excluded #2 not in queue');
+      assert(q.ids.indexOf(4) < 0, 'due excluded #4 not in queue');
+      assert(q.ids.indexOf(7) < 0, 'new excluded #7 not in queue');
+      eq(q.counts.new, 1, 'only #1 new remains');
+      eq(q.counts.total, 1);
+      var st2 = sundayState();
+      var qs = L.buildQueue(st2, SUN, T0 - DAY, { newPerDay: 5, targetRetention: 0.8, sundayCleanup: true }, { 2: true, 4: true });
+      assert(qs.ids.indexOf(2) < 0 && qs.ids.indexOf(4) < 0, 'Sunday cleanup excludes too');
+      eq(qs.ids.length, 1); eq(qs.ids[0], 3);
+    });
+
+    test('excluded: buildSummary & estimateFinish leave excluded ids out of counts and finish estimate', function () {
+      var st = sampleState();
+      var sAll = L.buildSummary(st, TODAY, T0, { newPerDay: 5, targetRetention: 0.8, sundayCleanup: true });
+      var sEx = L.buildSummary(st, TODAY, T0, { newPerDay: 5, targetRetention: 0.8, sundayCleanup: true }, { 2: true, 7: true });
+      eq(sAll.unlearned, 2, 'all: #1 + #7 unlearned');
+      eq(sEx.unlearned, 1, 'excluded #7 not counted as unlearned');
+      eq(sEx.started, 4, 'excluded #2 not counted as started');
+      eq(sAll.counts.total, 4, 'all: due #2,#4 + new #1,#7');
+      eq(sEx.counts.total, 2, 'excluded #2 (due) and #7 (new) removed → only #4 due + #1 new');
+      var eAll = L.estimateFinish(st, TODAY, { newPerDay: 1, sundayCleanup: false }, null, null);
+      var eEx = L.estimateFinish(st, TODAY, { newPerDay: 1, sundayCleanup: false }, null, { 2: true, 7: true });
+      assert(eEx.dateKey <= eAll.dateKey, 'fewer active items never finishes later');
+      var stDone = L.emptyState(5);
+      for (var i = 1; i <= 4; i++) stDone.items[i] = { stage: 5, stability: 300, ease: 2.3, reps: 6, wrongCount: 0, lastReviewedAt: T0, nextDue: null, interval: 67, updatedAt: T0 };
+      var eDone = L.estimateFinish(stDone, TODAY, { newPerDay: 5, sundayCleanup: true, targetRetention: 0.8 }, null, { 5: true });
+      eq(eDone.done, true, 'the only unlearned item is excluded → done');
+      eq(L.isExcluded(5, { 5: true }), true);
+      eq(L.isExcluded(4, { 5: true }), false);
+    });
+
+    test('excluded: normalizeState keeps saved records for excluded ids (records preserved, not renumbered)', function () {
+      var raw = { total: 5, items: { 2: { stage: 2, stability: 10.35, ease: 2.3, reps: 2, wrongCount: 0, lastReviewedAt: T0, nextDue: TODAY, interval: 2, updatedAt: T0 } } };
+      var out = L.normalizeState(raw, 6);
+      eq(out.total, 6);
+      assert(out.items[2] && out.items[2].stage === 2, 'excluded id #2 record kept in state');
+      eq(L.TOTAL_DEFAULT, 173);
+    });
+
     if (root.console) {
       var passed = results.filter(function (r) { return r.ok; }).length;
       console.log('[logic tests] ' + passed + '/' + results.length + ' passed');

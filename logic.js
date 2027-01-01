@@ -20,7 +20,7 @@
   var EASE_MIN = 1.3;
   var EASE_MAX = 3.2;
   var GRAD_INTERVAL = 30;       // next interval >= 30 days → Mastered (stage 5)
-  var TOTAL_DEFAULT = 169;
+  var TOTAL_DEFAULT = 173;       // ID 공간 최대값 (제외 문장 #165 #167 #168 포함, 활성 170)
 
   var OUTCOMES = ['again', 'hard', 'good', 'easy'];
   var OUTCOME_KO = { again: '다시', hard: '어려움', good: '좋음', easy: '쉬움' };
@@ -611,6 +611,11 @@
     return normalizeRec(state && state.items ? state.items[id] : null);
   }
 
+  /** 2026-12-31 정기 업데이트에서 제외된 문장(#165 #167 #168) — 기록은 보존하되 복습·큐·진행률에서는 뺀다. */
+  function isExcluded(id, excluded) {
+    return !!(excluded && excluded[id]);
+  }
+
   /** True when an item needs review today: due date reached OR retention dropped below target. */
   function needsReview(rec, todayKey, nowMs, targetRetention) {
     if (!rec || rec.stage < 1 || rec.stage >= 5) return false;
@@ -619,7 +624,7 @@
     return r != null && r < targetRetention;
   }
 
-  function buildQueue(state, todayKey, nowMs, settings) {
+  function buildQueue(state, todayKey, nowMs, settings, excluded) {
     settings = mergeSettings(settings || state.settings);
     var total = (state && state.total) || TOTAL_DEFAULT;
     var now = nowMs == null ? Date.now() : nowMs;
@@ -629,6 +634,7 @@
     var startedToday = 0;
 
     for (var id = 1; id <= total; id++) {
+      if (isExcluded(id, excluded)) continue;
       var rec = recFor(state, id);
       if (rec.firstAt && kstDateKey(rec.firstAt) === todayKey) startedToday++;
       if (rec.stage === 0) { newIds.push(id); continue; }
@@ -680,11 +686,12 @@
     };
   }
 
-  function estimateFinish(state, todayKey, settings, startedTodayOpt) {
+  function estimateFinish(state, todayKey, settings, startedTodayOpt, excluded) {
     settings = mergeSettings(settings || state.settings);
     var total = (state && state.total) || TOTAL_DEFAULT;
     var remaining = 0, startedToday = 0;
     for (var id = 1; id <= total; id++) {
+      if (isExcluded(id, excluded)) continue;
       var rec = recFor(state, id);
       if (rec.stage === 0) remaining++;
       if (rec.firstAt && kstDateKey(rec.firstAt) === todayKey) startedToday++;
@@ -709,17 +716,18 @@
     return { done: false, dateKey: day, days: d, weeks: Math.max(1, Math.round((d / 7) * 10) / 10) };
   }
 
-  function buildSummary(state, todayKey, nowMs, settings) {
+  function buildSummary(state, todayKey, nowMs, settings, excluded) {
     settings = mergeSettings(settings || state.settings);
     var total = (state && state.total) || TOTAL_DEFAULT;
     var now = nowMs == null ? Date.now() : nowMs;
     var target = settings.targetRetention;
-    var q = buildQueue(state, todayKey, now, settings);
+    var q = buildQueue(state, todayKey, now, settings, excluded);
 
     var started = 0, graduated = 0, vulnerable = 0, unlearned = 0, doneToday = 0;
     var rsum = 0, rcount = 0, atRisk = 0;
 
     for (var id = 1; id <= total; id++) {
+      if (isExcluded(id, excluded)) continue;
       var rec = recFor(state, id);
       if (rec.stage === 0) unlearned++;
       else {
@@ -750,7 +758,7 @@
       atRisk: atRisk,
       activeCount: rcount,
       remaining: unlearned,
-      estimate: estimateFinish(state, todayKey, settings, q.startedToday)
+      estimate: estimateFinish(state, todayKey, settings, q.startedToday, excluded)
     };
   }
 
@@ -822,6 +830,7 @@
     EASE_MAX: EASE_MAX,
     GRAD_INTERVAL: GRAD_INTERVAL,
     TOTAL_DEFAULT: TOTAL_DEFAULT,
+    isExcluded: isExcluded,
     OUTCOMES: OUTCOMES,
     OUTCOME_KO: OUTCOME_KO,
     OUTCOME_EN: OUTCOME_EN,

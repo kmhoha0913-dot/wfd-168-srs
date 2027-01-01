@@ -1,8 +1,9 @@
-/* GoPTE WFD 2026 W52 — 169 sentences (개인 학습용, 개인 학습 도구 전용)
+/* GoPTE WFD 2026 W52 — 173 entries (활성 170문장 + 제외 3문장) (개인 학습용, 개인 학습 도구 전용)
  * Extracted verbatim from the user-provided GoPTE PDF (#001~#168).
  * + 2026-12-29 GoPTE 수시 업데이트 복귀 1문장 (#169).
+ * + 2026-12-31 GoPTE 수시·정기 업데이트: 복귀 4문장 append (#170~#173), 제외 3문장은 excluded 표시 (#165 #167 #168, 기록 보존·삭제 안 함).
  * Do not redistribute. */
-window.WFD_META = {"title": "GoPTE WFD 기출문제 2026년 52주차", "count": 169, "source": "GoPTE WFD 2026 W52 PDF (개인 학습용)", "week": "2026-W52", "note": "개인 학습용 데이터 · 무단 배포 금지", "updated": "2026-12-29", "update": "2026-12-29 수시 업데이트 · 복귀 1문장 (#169)", "updateShort": "12/29 수시 +1 복귀", "addedIds": [169]};
+window.WFD_META = {"title": "GoPTE WFD 기출문제 2026년 52주차", "count": 173, "source": "GoPTE WFD 2026 W52 PDF (개인 학습용)", "week": "2026-W52", "note": "개인 학습용 데이터 · 무단 배포 금지", "updated": "2026-12-31", "update": "2026-12-31 GoPTE 수시·정기 업데이트 · 복귀 4문장 (#170~#173) · 제외 3문장 (#165 #167 #168)", "updateShort": "12/31 수시·정기 +4 복귀 · 3 제외", "addedIds": [169, 170, 171, 172, 173], "activeCount": 170, "excludedIds": [165, 167, 168]};
 window.WFD_DATA = [
   {"id": 1, "en": "A good architectural structure should be useful, durable and beautiful.", "ko": "좋은 건축 구조는 유용하고 내구성이 뛰어나며 아름다워야 합니다."},
   {"id": 2, "en": "A group meeting will be held tomorrow in the library conference room.", "ko": "내일 도서관 회의실에서 그룹 회의가 열립니다."},
@@ -168,9 +169,13 @@ window.WFD_DATA = [
   {"id": 162, "en": "Nursing is defined as medical practice and clinical work.", "ko": "간호는 의료 행위 및 임상 업무로 정의된다."},
   {"id": 163, "en": "The population will shrink drastically over the next twenty years.", "ko": "향후 20년 동안 인구는 급격히 감소할 것이다."},
   {"id": 164, "en": "The development of information technology has greatly changed the way people work.", "ko": "정보 기술의 발전은 사람들의 일하는 방식을 크게 변화시켰다."},
-  {"id": 165, "en": "Textile manufacturing plays a large role in improving economies.", "ko": "섬유 제조업은 경제를 개선하는 데 큰 역할을 합니다."},
+  {"id": 165, "en": "Textile manufacturing plays a large role in improving economies.", "ko": "섬유 제조업은 경제를 개선하는 데 큰 역할을 합니다.", "excluded": true, "badge": "2026-12-31 정기 제외"},
   {"id": 166, "en": "The chemistry building is located near the entrance to the campus.", "ko": "화학 건물은 캠퍼스 입구 근처에 있습니다."},
-  {"id": 167, "en": "You should be part of the team.", "ko": "당신도 팀의 일원이 되어야 합니다."},
-  {"id": 168, "en": "The university requires all new students to attend an orientation session before classes begin.", "ko": "대학에서는 모든 신입생이 수업 시작 전에 오리엔테이션에 참석할 것을 의무화하고 있습니다."},
-  {"id": 169, "en": "The design of modern cities is a challenge for urban planners.", "ko": "현대 도시의 설계는 도시 계획가들에게 큰 과제이다."}
+  {"id": 167, "en": "You should be part of the team.", "ko": "당신도 팀의 일원이 되어야 합니다.", "excluded": true, "badge": "2026-12-31 정기 제외"},
+  {"id": 168, "en": "The university requires all new students to attend an orientation session before classes begin.", "ko": "대학에서는 모든 신입생이 수업 시작 전에 오리엔테이션에 참석할 것을 의무화하고 있습니다.", "excluded": true, "badge": "2026-12-31 정기 제외"},
+  {"id": 169, "en": "The design of modern cities is a challenge for urban planners.", "ko": "현대 도시의 설계는 도시 계획가들에게 큰 과제이다."},
+  {"id": 170, "en": "Students are permitted to park at campus parking spaces.", "ko": "학생들은 캠퍼스 주차 공간에 주차할 수 있습니다.", "badge": "2026-12-31 수시 복귀"},
+  {"id": 171, "en": "Plants are the living things that can grow on land or in water.", "ko": "식물은 땅이나 물속에서 자랄 수 있는 생물입니다.", "badge": "2026-12-31 수시 복귀"},
+  {"id": 172, "en": "Government reforms have been proposed at all levels.", "ko": "정부의 개혁안은 모든 수준에서 제안되었습니다.", "badge": "12/31~1/6 정기 복귀"},
+  {"id": 173, "en": "Your term paper should be about a current social issue.", "ko": "학기 논문은 현재의 사회 문제에 관한 것이어야 합니다.", "badge": "12/31~1/6 정기 복귀"}
 ];

@@ -5,11 +5,15 @@
   var L = window.WFDLogic;
   var DATA = window.WFD_DATA || [];
   var META = window.WFD_META || {};
-  var TOTAL = DATA.length || 168;
+  var TOTAL = DATA.length || 173;        // ID 공간 최대값 (제외 문장 포함 — 상태의 id 상한)
   var byId = {};
-  DATA.forEach(function (d) { byId[d.id] = d; });
+  var EXCLUDED = {};
+  DATA.forEach(function (d) { byId[d.id] = d; if (d.excluded) EXCLUDED[d.id] = true; });
   var ADDED = {};
   (META.addedIds || []).forEach(function (id) { ADDED[id] = true; });
+  // 2026-12-31 정기 제외 3문장(#165 #167 #168)은 기록만 보존하고 복습·진행률·큐에서는 뺀다.
+  var ACTIVE = DATA.filter(function (d) { return !d.excluded; }).length || TOTAL;
+  var EXCLUDED_COUNT = TOTAL - ACTIVE;
 
   var LS_STATE = 'wfd168_state_v2';
   var LS_SYNC = 'wfd168_sync_code';
@@ -204,6 +208,7 @@
   function avgActiveStability() {
     var sum = 0, n = 0;
     for (var id = 1; id <= TOTAL; id++) {
+      if (EXCLUDED[id]) continue;
       var rec = L.recFor(state, id);
       if (rec.stage >= 1 && rec.stage <= 4 && rec.stability > 0) { sum += rec.stability; n++; }
     }
@@ -212,7 +217,7 @@
 
   function renderHome() {
     var now = Date.now(), today = L.kstDateKey(now);
-    var s = L.buildSummary(state, today, now, state.settings);
+    var s = L.buildSummary(state, today, now, state.settings, EXCLUDED);
     var targetPct = Math.round(state.settings.targetRetention * 100);
     var sS = state.settings;
 
@@ -242,7 +247,7 @@
       var nextDue = findNextDue(today);
       $('heroNote').textContent = nextDue
         ? '오늘 큐는 비었어요. 다음 복습일은 ' + L.fmtKoDate(nextDue) + ' (' + nextDue + ') — 자동으로 다시 채워져요.'
-        : (s.sunday ? '일요일 청소 모드 — 복습할 문장이 없어요. 내일 새 문장이 기다려요.' : '모든 문장을 다 익혔어요! 전체 ' + TOTAL + ' 탭에서 연습할 수 있어요.');
+        : (s.sunday ? '일요일 청소 모드 — 복습할 문장이 없어요. 내일 새 문장이 기다려요.' : '모든 문장을 다 익혔어요! 전체 ' + ACTIVE + ' 탭에서 연습할 수 있어요.');
     }
 
     // avg retention & risk
@@ -256,13 +261,13 @@
     risk.classList.toggle('has-risk', s.atRisk > 0);
     risk.innerHTML = (s.atRisk > 0 ? '⚠️ 망각 위험 ' : '✅ 망각 위험 ') + s.atRisk + '문장 <small>(R &lt; 목표 ' + targetPct + '%)</small>';
 
-    // progress
-    var pctStart = Math.round((s.started / TOTAL) * 100);
-    var pctGrad = Math.round((s.graduated / TOTAL) * 100);
-    var pctVuln = Math.round((s.vulnerable / TOTAL) * 100);
-    $('progStartText').textContent = s.started + ' / ' + TOTAL;
+    // progress (제외 3문장 뺀 활성 170문장 기준)
+    var pctStart = Math.round((s.started / ACTIVE) * 100);
+    var pctGrad = Math.round((s.graduated / ACTIVE) * 100);
+    var pctVuln = Math.round((s.vulnerable / ACTIVE) * 100);
+    $('progStartText').textContent = s.started + ' / ' + ACTIVE;
     $('progStartFill').style.width = pctStart + '%';
-    $('progGradText').textContent = s.graduated + ' / ' + TOTAL;
+    $('progGradText').textContent = s.graduated + ' / ' + ACTIVE;
     $('progGradFill').style.width = pctGrad + '%';
     $('progVulnText').textContent = s.vulnerable + '문장';
     $('progVulnFill').style.width = Math.max(pctVuln, s.vulnerable ? 2 : 0) + '%';
@@ -270,7 +275,7 @@
     // estimate
     if (s.estimate.done) {
       $('estDate').textContent = '완주! 🎉';
-      $('estSub').textContent = TOTAL + '문장 모두 학습 시작';
+      $('estSub').textContent = ACTIVE + '문장 모두 학습 시작';
     } else {
       $('estDate').textContent = L.fmtLongKoDate(s.estimate.dateKey);
       $('estSub').textContent = '· 약 ' + s.estimate.weeks + '주 (주 6일 × 하루 ' + sS.newPerDay + '문장' + (sS.sundayCleanup ? ', 일요일 휴식' : '') + ')';
@@ -293,6 +298,7 @@
   function findNextDue(today) {
     var best = null;
     for (var id = 1; id <= TOTAL; id++) {
+      if (EXCLUDED[id]) continue;
       var rec = L.recFor(state, id);
       if (rec.stage >= 1 && rec.stage <= 4 && rec.nextDue && rec.nextDue > today) {
         if (!best || rec.nextDue < best) best = rec.nextDue;
@@ -551,7 +557,8 @@
 
   function startSession(ids, origin) {
     var now = Date.now(), today = L.kstDateKey(now);
-    if (!ids) ids = L.buildQueue(state, today, now, state.settings).ids.slice();
+    if (!ids) ids = L.buildQueue(state, today, now, state.settings, EXCLUDED).ids.slice();
+    else ids = ids.filter(function (id) { return !EXCLUDED[id]; });   // 제외 문장은 연습 대상에서 제외
     if (!ids.length) { toast('오늘 복습할 문장이 없어요'); return; }
     ui.session = {
       origin: origin || 'session',
@@ -957,7 +964,7 @@
 
     var topHTML =
       '<div class="res-top">' +
-        '<span class="res-id" id="resId">#' + pad3(a.id) + ' / ' + TOTAL + '</span>' +
+        '<span class="res-id" id="resId">#' + pad3(a.id) + ' / ' + ACTIVE + '</span>' +
         '<button type="button" class="bm-btn' + (isBm ? ' is-on' : '') + '" id="btnBookmarkRes" aria-pressed="' + (isBm ? 'true' : 'false') + '" title="이 문장 북마크">' + bookmarkBtnHTML(isBm) + '</button>' +
       '</div>';
 
@@ -1229,7 +1236,7 @@
   }
 
   /* ============================================================
-   *  ALL 168
+   *  ALL (활성 170 + 제외 3 보관)
    * ============================================================ */
   var ALL_FILTERS = [
     { k: 'all', label: '전체' },
@@ -1241,10 +1248,13 @@
     { k: 'd7', label: 'D+7' },
     { k: 'd14', label: 'D+14' },
     { k: 'vuln', label: '취약' },
-    { k: 'grad', label: '졸업' }
+    { k: 'grad', label: '졸업' },
+    { k: 'excluded', label: '제외', inactive: true }
   ];
 
-  function itemPassesFilter(rec, r, f, today, now, target) {
+  function itemPassesFilter(rec, r, f, today, now, target, id) {
+    // 제외 문장은 '제외' 필터에서만 보인다 (기록 열람용). 나머지 필터·복습 대상에서는 빠진다.
+    if (EXCLUDED[id]) return f === 'excluded';
     switch (f) {
       case 'all': return true;
       case 'bookmark': return rec.bookmarked === true;
@@ -1256,13 +1266,14 @@
       case 'd14': return rec.stage === 4;
       case 'vuln': return rec.wrongCount >= 1;
       case 'grad': return rec.stage === 5;
+      case 'excluded': return false;
       default: return true;
     }
   }
 
   function renderAllFilters(counts) {
     $('allFilters').innerHTML = ALL_FILTERS.map(function (f) {
-      return '<button type="button" class="fchip' + (ui.allFilter === f.k ? ' is-on' : '') + '" data-filter="' + f.k + '">' + f.label + '<em>' + (counts[f.k] || 0) + '</em></button>';
+      return '<button type="button" class="fchip' + (ui.allFilter === f.k ? ' is-on' : '') + (f.inactive ? ' is-inactive' : '') + '" data-filter="' + f.k + '">' + f.label + '<em>' + (counts[f.k] || 0) + '</em></button>';
     }).join('');
   }
 
@@ -1275,7 +1286,7 @@
       recs[id] = rec;
       rets[id] = L.retention(rec, now);
       ALL_FILTERS.forEach(function (f) {
-        if (itemPassesFilter(rec, rets[id], f.k, today, now, target)) counts[f.k] = (counts[f.k] || 0) + 1;
+        if (itemPassesFilter(rec, rets[id], f.k, today, now, target, id)) counts[f.k] = (counts[f.k] || 0) + 1;
       });
     }
     renderAllFilters(counts);
@@ -1284,14 +1295,14 @@
     var qNum = q.replace(/^#/, '');
     var rows = [];
     for (id = 1; id <= TOTAL; id++) {
-      if (!itemPassesFilter(recs[id], rets[id], ui.allFilter, today, now, target)) continue;
+      if (!itemPassesFilter(recs[id], rets[id], ui.allFilter, today, now, target, id)) continue;
       var d = byId[id];
       if (q) {
         var hit = String(id) === qNum || String(id).indexOf(qNum) === 0 && /^\d+$/.test(qNum) ||
           ('#' + pad3(id)) === q || d.en.toLowerCase().indexOf(q) >= 0 || d.ko.toLowerCase().indexOf(q) >= 0;
         if (!hit) continue;
       }
-      rows.push({ id: id, rec: recs[id], r: rets[id], en: d.en, ko: d.ko });
+      rows.push({ id: id, rec: recs[id], r: rets[id], en: d.en, ko: d.ko, excluded: !!d.excluded, badge: d.badge || '' });
     }
 
     if (ui.allSort === 'risk') {
@@ -1313,7 +1324,10 @@
       rows.sort(function (a, b) { return a.id - b.id; });
     }
 
-    $('allCount').textContent = TOTAL + '문장 중 ' + rows.length + '개 표시 · ' + L.fmtLongKoDate(today) + ' 기준 (목표 R ' + Math.round(target * 100) + '%)';
+    var scopeTxt = ui.allFilter === 'excluded'
+      ? ('제외 ' + EXCLUDED_COUNT + '문장')
+      : ('활성 ' + ACTIVE + '문장' + (EXCLUDED_COUNT ? ' (+제외 ' + EXCLUDED_COUNT + ' 보관)' : ''));
+    $('allCount').textContent = scopeTxt + ' 중 ' + rows.length + '개 표시 · ' + L.fmtLongKoDate(today) + ' 기준 (목표 R ' + Math.round(target * 100) + '%)';
 
     if (!rows.length) {
       $('allList').innerHTML = '<div class="empty-list">조건에 맞는 문장이 없어요.<br>검색어를 지우거나 다른 필터를 눌러 보세요.</div>';
@@ -1335,13 +1349,25 @@
         if (r != null && r < target) pill += '<span class="spill st-risk">망각 위험</span>';
         if (rec.nextDue) dueTxt = (rec.nextDue <= today ? '오늘 복습' : '다음 복습 ' + L.fmtShortDate(rec.nextDue)) + ' · +' + (rec.interval || 0) + '일 간격';
       }
-      if (ADDED[x.id]) pill += '<span class="spill st-grad">수시 복귀</span>';
+      if (ADDED[x.id]) pill += '<span class="spill st-grad">' + esc(x.badge || '수시 복귀') + '</span>';
+      if (x.excluded) {
+        pill = '<span class="spill st-excl">' + esc(x.badge || '제외') + '</span>' + pill;
+        dueTxt = '복습 대상 아님 · 기존 기록만 보관';
+      }
       var pct = r == null ? null : Math.round(r * 100);
       var bucket = L.retentionBucket(r);
       var gauge = r == null
         ? '<div class="ret-bar"><i style="width:0%"></i></div><span class="ret-val"><b>R —</b> · S 0</span>'
         : '<div class="ret-bar"><i class="' + bucket + '" style="width:' + pct + '%"></i></div><span class="ret-val"><b>R ' + pct + '%</b> · S ' + rec.stability + ' · ease ' + rec.ease + '</span>';
-      return '<article class="srow" data-id="' + x.id + '" tabindex="0">' +
+      var actions = x.excluded
+        ? '<div class="srow-actions"><span class="excl-note">제외됨<br>열람만</span></div>'
+        : '<div class="srow-actions">' +
+            '<button type="button" class="mini-btn" data-act="practice">연습</button>' +
+            '<button type="button" class="mini-btn" data-act="graduate">졸업</button>' +
+            '<button type="button" class="mini-btn" data-act="d1">D+1</button>' +
+            '<button type="button" class="mini-btn" data-act="reset">초기화</button>' +
+          '</div>';
+      return '<article class="srow' + (x.excluded ? ' is-excluded' : '') + '" data-id="' + x.id + '" tabindex="0">' +
         '<div class="srow-main">' +
           '<div class="srow-top"><span class="snum">#' + pad3(x.id) + '</span>' +
             '<button type="button" class="bm-star' + (rec.bookmarked ? ' is-on' : '') + '" data-act="bookmark" aria-pressed="' + (rec.bookmarked ? 'true' : 'false') + '" aria-label="' + (rec.bookmarked ? '북마크 해제' : '북마크 추가') + '" title="북마크">' + (rec.bookmarked ? '★' : '☆') + '</button>' +
@@ -1350,12 +1376,7 @@
           '<p class="sko">' + esc(x.ko) + '</p>' +
           '<div class="ret-row">' + gauge + '</div>' +
         '</div>' +
-        '<div class="srow-actions">' +
-          '<button type="button" class="mini-btn" data-act="practice">연습</button>' +
-          '<button type="button" class="mini-btn" data-act="graduate">졸업</button>' +
-          '<button type="button" class="mini-btn" data-act="d1">D+1</button>' +
-          '<button type="button" class="mini-btn" data-act="reset">초기화</button>' +
-        '</div>' +
+        actions +
       '</article>';
     }).join('');
   }
@@ -1422,6 +1443,7 @@
     var r = e.target.closest('.srow');
     if (r) {
       var rid = parseInt(r.dataset.id, 10);
+      if (EXCLUDED[rid]) { toast('#' + pad3(rid) + ' 는 2026-12-31 정기 업데이트에서 제외된 문장이에요 (기록만 보관)'); return; }
       startSession([rid], 'single');
     }
   }
@@ -1984,7 +2006,9 @@
     $('allList').addEventListener('keydown', function (e) {
       if (e.key === 'Enter' && e.target.classList && e.target.classList.contains('srow')) {
         e.preventDefault();
-        startSession([parseInt(e.target.dataset.id, 10)], 'single');
+        var kid = parseInt(e.target.dataset.id, 10);
+        if (EXCLUDED[kid]) { toast('#' + pad3(kid) + ' 는 2026-12-31 정기 업데이트에서 제외된 문장이에요 (기록만 보관)'); return; }
+        startSession([kid], 'single');
       }
     });
 
@@ -2059,18 +2083,18 @@
   function applyMeta() {
     var weekLabel = String(META.week || '').replace('-W', ' W');
     var titleEl = document.getElementById('brandTitle');
-    if (titleEl) titleEl.innerHTML = 'WFD ' + TOTAL + ' <span>SRS</span>';
+    if (titleEl) titleEl.innerHTML = 'WFD ' + ACTIVE + ' <span>SRS</span>';
     var subEl = document.getElementById('brandSub');
-    if (subEl) subEl.textContent = 'GoPTE WFD ' + (weekLabel || '2026 W52') + ' · ' + TOTAL + '문장 · 에빙하우스 망각곡선 복습';
-    document.title = 'WFD ' + TOTAL + ' SRS · GoPTE WFD ' + (weekLabel || '2026 W52') + ' 받아쓰기';
+    if (subEl) subEl.textContent = 'GoPTE WFD ' + (weekLabel || '2026 W52') + ' · ' + ACTIVE + '문장' + (EXCLUDED_COUNT ? ' (제외 ' + EXCLUDED_COUNT + ' 보관)' : '') + ' · 에빙하우스 망각곡선 복습';
+    document.title = 'WFD ' + ACTIVE + ' SRS · GoPTE WFD ' + (weekLabel || '2026 W52') + ' 받아쓰기';
     var apple = document.querySelector('meta[name="apple-mobile-web-app-title"]');
-    if (apple) apple.setAttribute('content', 'WFD ' + TOTAL + ' SRS');
+    if (apple) apple.setAttribute('content', 'WFD ' + ACTIVE + ' SRS');
     var tabAll = document.getElementById('tabAll');
-    if (tabAll) tabAll.textContent = '전체 ' + TOTAL;
+    if (tabAll) tabAll.textContent = '전체 ' + ACTIVE;
     var progEyebrow = document.getElementById('progCountEyebrow');
-    if (progEyebrow) progEyebrow.textContent = '진행률 · ' + TOTAL + '문장';
+    if (progEyebrow) progEyebrow.textContent = '진행률 · ' + ACTIVE + '문장';
     var viewAll = document.getElementById('view-all');
-    if (viewAll) viewAll.setAttribute('aria-label', '전체 ' + TOTAL + '문장');
+    if (viewAll) viewAll.setAttribute('aria-label', '전체 ' + ACTIVE + '문장');
     var badge = document.getElementById('updateBadge');
     if (badge && META.updateShort) {
       badge.textContent = META.updateShort;
@@ -2097,6 +2121,8 @@
   // Expose for tests/debug (read-only helpers)
   window.WFDApp = {
     getState: function () { return state; },
+    getExcluded: function () { var o = {}; Object.keys(EXCLUDED).forEach(function (k) { o[k] = true; }); return o; },
+    getActiveCount: function () { return ACTIVE; },
     getSession: function () { return ui.session; },
     getShadow: function () { return { on: shadow.on, phase: shadow.phase, hasTimer: !!shadow.timer, itemId: shadow.itemId }; },
     getCopy: function () { return ui.copy ? { open: ui.copy.open, typed: ui.copy.typed, counted: ui.copy.counted, done: ui.copy.done } : null; },

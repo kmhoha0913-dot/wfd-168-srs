@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""WFD 169 SRS — end-to-end test runner (Playwright + local HTTP server).
+"""WFD 170 SRS — end-to-end test runner (Playwright + local HTTP server).
 
 Covers:
-  1. Data validation (169 items = PDF-extracted 168 + 2026-12-29 수시 복귀 #169, ids 1..169, en/ko present, no noise, existing 168 unchanged)
+  1. Data validation (173 entries = PDF 168 + 12/29 수시 복귀 #169 + 12/31 수시·정기 복귀 #170~#173 + 12/31 정기 제외 #165 #167 #168(excluded), active 170, en/ko present, no noise, existing id/en/ko unchanged)
   2. Logic unit tests (grading + Ebbinghaus forgetting curve SRS + queue + merge)
   3. UI flow on desktop (practice, grading, 4 outcome buttons, quick-fix, redo, tabs, settings)
   4. Firebase sync round-trip on separate sync/wfd168_<code> path + cross-device pull
@@ -109,7 +109,7 @@ def main():
 
             data = page.evaluate(r"""() => {
               const d = window.WFD_DATA || [], meta = window.WFD_META || {};
-              const out = {len: d.length, idsOk: true, empty: [], noise: [], koHangul: true, enHangul: false, cap: true, dot: true, dupEn: 0, meta};
+              const out = {len: d.length, idsOk: true, empty: [], noise: [], koHangul: true, enHangul: false, cap: true, dot: true, dupEn: 0, meta, excluded: d.filter(x => x.excluded).map(x => x.id), active: d.filter(x => !x.excluded).length};
               out.idsOk = d.map(x => x.id).join(',') === Array.from({length: d.length}, (_, i) => i + 1).join(',');
               const noise = /gopte\.co|PDF-a6ac|\/ 10|^#\d/;
               const hangul = /[\uac00-\ud7a3]/;
@@ -126,8 +126,9 @@ def main():
               }
               return out;
             }""")
-            check('data: 169 items', data['len'] == 169, data['len'])
-            check('data: ids 1..169 consecutive & unique', data['idsOk'])
+            check('data: 173 entries (170 active + 3 excluded)', data['len'] == 173 and data['active'] == 170, (data['len'], data['active']))
+            check('data: ids 1..173 consecutive & unique', data['idsOk'])
+            check('data: excluded ids are exactly #165 #167 #168', data['excluded'] == [165, 167, 168], data['excluded'])
             check('data: every item has non-empty en & ko', not data['empty'], data['empty'])
             check('data: no URL/page-noise mixed in', not data['noise'], data['noise'])
             check('data: ko contains hangul & en has none', data['koHangul'] and not data['enHangul'])
@@ -137,19 +138,38 @@ def main():
             if ITEMS_JSON and os.path.exists(ITEMS_JSON):
                 extracted = json.load(open(ITEMS_JSON, encoding='utf-8'))
                 check('data: data.js identical to pymupdf extraction JSON', page_data == extracted)
-            check('data: meta marks personal-study / count 169', data['meta'].get('count') == 169 and '개인 학습용' in data['meta'].get('note', ''))
-            first168_sha = hashlib.sha256(json.dumps(page_data[:168], ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
-            check('data: existing 168 items unchanged (id/en/ko matches pre-update baseline)',
+            check('data: meta marks personal-study / count 173 / activeCount 170 / excludedIds', data['meta'].get('count') == 173 and data['meta'].get('activeCount') == 170 and data['meta'].get('excludedIds') == [165, 167, 168] and '개인 학습용' in data['meta'].get('note', ''), data['meta'])
+            base_keys = lambda items: [{'id': x['id'], 'en': x['en'], 'ko': x['ko']} for x in items]
+            first168_sha = hashlib.sha256(json.dumps(base_keys(page_data[:168]), ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
+            check('data: existing 168 items id/en/ko unchanged (matches pre-update baseline)',
                   first168_sha == 'b10224da8a0a8cd6dd43f0990602380c78b06b5247a5c5f8ae20e62bc9a32e06', first168_sha)
             check('data: #169 is the 2026-12-29 GoPTE 수시 복귀 sentence with Korean translation',
-                  page_data[-1]['id'] == 169
-                  and page_data[-1]['en'] == 'The design of modern cities is a challenge for urban planners.'
-                  and len(page_data[-1]['ko'].strip()) > 0, page_data[-1])
+                  page_data[168]['id'] == 169
+                  and page_data[168]['en'] == 'The design of modern cities is a challenge for urban planners.'
+                  and len(page_data[168]['ko'].strip()) > 0 and not page_data[168].get('excluded'), page_data[168])
+            new_spec = [
+                (170, 'Students are permitted to park at campus parking spaces.', '2026-12-31 수시 복귀'),
+                (171, 'Plants are the living things that can grow on land or in water.', '2026-12-31 수시 복귀'),
+                (172, 'Government reforms have been proposed at all levels.', '12/31~1/6 정기 복귀'),
+                (173, 'Your term paper should be about a current social issue.', '12/31~1/6 정기 복귀'),
+            ]
+            for nid, nen, nbadge in new_spec:
+                ni = page_data[nid - 1]
+                check(f'data: #{nid} appended at the end with exact en/badge/Korean, not excluded',
+                      ni['id'] == nid and ni['en'] == nen and ni.get('badge') == nbadge and not ni.get('excluded') and len(ni['ko'].strip()) > 0 and any('\uac00' <= ch <= '\ud7a3' for ch in ni['ko']), ni)
+            for eid in (165, 167, 168):
+                ei = page_data[eid - 1]
+                check(f'data: excluded #{eid} keeps en/ko and has excluded:true + 2026-12-31 정기 제외 badge',
+                      ei.get('excluded') is True and ei.get('badge') == '2026-12-31 정기 제외' and len(ei['en']) > 0 and len(ei['ko']) > 0, ei)
+            check('data: meta addedIds [169..173] & updated 2026-12-31 & updateShort mentions 12/31',
+                  data['meta'].get('addedIds') == [169, 170, 171, 172, 173] and data['meta'].get('updated') == '2026-12-31' and '12/31' in data['meta'].get('updateShort', ''), data['meta'])
             g169 = page.evaluate("""() => { const d = WFD_DATA.find(x => x.id === 169); const g = WFDLogic.grade(d.en, d.en); return {acc: g.accuracy, wrong: g.wrong, total: g.total, cap: g.firstCapital, dot: g.endsPeriod}; }""")
             check('data: #169 grades 100% (11 words) via WFDLogic.grade', g169['acc'] == 1 and g169['wrong'] == 0 and g169['total'] == 11 and g169['cap'] and g169['dot'], g169)
+            gnew = page.evaluate("""() => [170, 171, 172, 173].map(id => { const d = WFD_DATA.find(x => x.id === id); const g = WFDLogic.grade(d.en, d.en); return {id, acc: g.accuracy, wrong: g.wrong, total: g.total, cap: g.firstCapital, dot: g.endsPeriod}; })""")
+            check('data: #170~#173 all grade 100% via WFDLogic.grade', all(g['acc'] == 1 and g['wrong'] == 0 and g['total'] > 0 and g['cap'] and g['dot'] for g in gnew), gnew)
             sample = page_data[0]
             print('  sample #001:', sample['en'], '/', sample['ko'])
-            print('  sample #169:', page_data[-1]['en'], '/', page_data[-1]['ko'])
+            print('  sample #173:', page_data[-1]['en'], '/', page_data[-1]['ko'])
 
             page.add_script_tag(url=BASE + 'tests/logic_tests.js')
             logic_results = page.evaluate('() => window.runLogicTests(window.WFDLogic)')
@@ -161,9 +181,9 @@ def main():
             ctx.close()
 
             # ============================================================
-            # 1B) NEW SENTENCE #169 (2026-12-29 수시 복귀) + LEGACY STATE MIGRATION
+            # 1B) 2026-12-31 UPDATE (#170~#173 복귀 + #165/#167/#168 제외) + LEGACY STATE MIGRATION
             # ============================================================
-            print('\n=== 1B. NEW SENTENCE #169 ===')
+            print('\n=== 1B. 2026-12-31 UPDATE (복귀 4 + 제외 3) ===')
             ctx = browser.new_context(viewport={'width': 1280, 'height': 900})
             ctx.add_init_script(TTS_STUB)
             page = ctx.new_page()
@@ -180,52 +200,123 @@ def main():
               badgeHidden: document.querySelector('#updateBadge').hidden,
               badgeTitle: document.querySelector('#updateBadge').title,
               docTitle: document.title,
-              prog: document.querySelector('#progStartText').textContent
+              prog: document.querySelector('#progStartText').textContent,
+              apple: document.querySelector('meta[name="apple-mobile-web-app-title"]').getAttribute('content'),
+              allCount: document.querySelector('#allCount').textContent,
+              excl: WFDApp.getExcluded(), active: WFDApp.getActiveCount()
             })""")
-            check('1B ui: title/tab/count text updated to 169 + 12/29 update badge shown',
-                  meta_ui['brand'] == 'WFD 169 SRS' and meta_ui['tabAll'] == '전체 169'
-                  and meta_ui['progEyebrow'] == '진행률 · 169문장' and meta_ui['prog'] == '0 / 169'
-                  and meta_ui['badgeHidden'] is False and '12/29' in meta_ui['badge'] and '169' in meta_ui['docTitle']
-                  and '169문장' in meta_ui['sub'], meta_ui)
+            check('1B ui: title/tab/count text updated to 활성 170 + 12/31 update badge shown',
+                  meta_ui['brand'] == 'WFD 170 SRS' and meta_ui['tabAll'] == '전체 170'
+                  and meta_ui['progEyebrow'] == '진행률 · 170문장' and meta_ui['prog'] == '0 / 170'
+                  and meta_ui['badgeHidden'] is False and '12/31' in meta_ui['badge'] and '제외' in meta_ui['badge']
+                  and '170' in meta_ui['docTitle'] and meta_ui['apple'] == 'WFD 170 SRS'
+                  and '170문장' in meta_ui['sub'] and '제외 3' in meta_ui['sub'], meta_ui)
+            check('1B wiring: app excluded map = {165,167,168}, active count 170',
+                  meta_ui['excl'] == {'165': True, '167': True, '168': True} and meta_ui['active'] == 170, (meta_ui['excl'], meta_ui['active']))
 
-            # legacy 168-total localStorage state must survive: item #1 record kept, #169 starts fresh
+            # legacy 169-total localStorage state must survive: item #1 record kept, #169/#170..#173 start fresh
             page.evaluate("""() => {
               const L = window.WFDLogic, now = Date.now();
-              const st = {v: 2, total: 168, settings: L.mergeSettings(null), settingsUpdatedAt: 0, items: {}};
+              const st = {v: 2, total: 169, settings: L.mergeSettings(null), settingsUpdatedAt: 0, items: {}};
               st.items['1'] = {stage: 2, stability: 10.35, ease: 2.3, reps: 2, wrongCount: 0, lastReviewedAt: now, nextDue: L.kstDateKey(now + 86400000), interval: 2, firstAt: now, lastAt: now, lastResult: 'good', bookmarked: true, copyPracticeCount: 1, updatedAt: now};
               localStorage.setItem('wfd168_state_v2', JSON.stringify(st));
               localStorage.removeItem('wfd168_sync_code');
             }""")
             page.reload()
             page.wait_for_selector('#homeDashboard')
-            mig = page.evaluate("""() => { const st = WFDApp.getState(); return {total: st.total, keys: Object.keys(st.items).length, i1: st.items['1'], i169: WFDLogic.recFor(st, 169), prog: document.querySelector('#progStartText').textContent}; }""")
-            check('1B migration: old total=168 state keeps #1 record/bookmark, total→169, #169 is fresh (stage 0)',
-                  mig['total'] == 169 and mig['keys'] == 1 and mig['i1']['stage'] == 2 and mig['i1']['bookmarked'] is True
-                  and mig['i169']['stage'] == 0 and mig['prog'] == '1 / 169', mig)
+            mig = page.evaluate("""() => { const st = WFDApp.getState(); return {total: st.total, keys: Object.keys(st.items).length, i1: st.items['1'], i169: WFDLogic.recFor(st, 169), i170: WFDLogic.recFor(st, 170), i173: WFDLogic.recFor(st, 173), prog: document.querySelector('#progStartText').textContent}; }""")
+            check('1B migration: old total=169 state keeps #1 record/bookmark, total→173, #169~#173 fresh (stage 0)',
+                  mig['total'] == 173 and mig['keys'] == 1 and mig['i1']['stage'] == 2 and mig['i1']['bookmarked'] is True
+                  and mig['i169']['stage'] == 0 and mig['i170']['stage'] == 0 and mig['i173']['stage'] == 0 and mig['prog'] == '1 / 170', mig)
 
-            # all tab: #169 row with 수시 복귀 badge, search, and single practice grading
+            # excluded records: seed legacy records on #165/#167/#168 → must stay in state and show in 제외 filter only
+            page.evaluate("""() => {
+              const L = window.WFDLogic, now = Date.now();
+              const st = JSON.parse(localStorage.getItem('wfd168_state_v2'));
+              [165, 167, 168].forEach(id => {
+                st.items[id] = {stage: 5, stability: 80, ease: 2.4, reps: 5, wrongCount: 0, lastReviewedAt: now, nextDue: null, interval: 45, firstAt: now - 86400000, lastAt: now, lastResult: 'good', bookmarked: false, copyPracticeCount: 0, updatedAt: now};
+              });
+              localStorage.setItem('wfd168_state_v2', JSON.stringify(st));
+            }""")
+            page.reload()
+            page.wait_for_selector('#homeDashboard')
+            exc_state = page.evaluate("""() => {
+              const st = WFDApp.getState(); const L = window.WFDLogic; const today = L.kstDateKey(); const now = Date.now();
+              const ex = WFDApp.getExcluded();
+              const sum = L.buildSummary(st, today, now, st.settings, ex);
+              // due-state probe: excluded ids that WOULD be due today → must drop from the app's queue via ex map
+              const dueSt = {v: 2, total: st.total, settings: st.settings, settingsUpdatedAt: 0, items: {}};
+              [165, 167, 168, 1].forEach(id => { dueSt.items[id] = {stage: 1, stability: 4.5, ease: 2.3, reps: 1, wrongCount: 1, lastReviewedAt: now - 86400000, nextDue: today, interval: 1, firstAt: now - 86400000, lastAt: now - 86400000, updatedAt: now}; });
+              const qNo = L.buildQueue(dueSt, today, now, st.settings).ids;
+              const qEx = L.buildQueue(dueSt, today, now, st.settings, ex).ids;
+              const sumDueNo = L.buildSummary(dueSt, today, now, st.settings);
+              const sumDueEx = L.buildSummary(dueSt, today, now, st.settings, ex);
+              return {e165: st.items['165'] && st.items['165'].stage, e167: st.items['167'] && st.items['167'].stage, e168: st.items['168'] && st.items['168'].stage, graduated: sum.graduated, started: sum.started, progGrad: document.querySelector('#progGradText').textContent, qNo: qNo, qEx: qEx, dueNo: sumDueNo.counts.total, dueEx: sumDueEx.counts.total, est: sum.estimate};
+            }""")
+            check('1B excluded records preserved: #165/#167/#168 stage 5 kept in state, counted out of graduated/progress',
+                  exc_state['e165'] == 5 and exc_state['e167'] == 5 and exc_state['e168'] == 5
+                  and exc_state['graduated'] == 0 and exc_state['started'] == 1 and exc_state['progGrad'] == '0 / 170', exc_state)
+            check('1B queue: due-state probe includes #165/#167/#168 without map, app excluded map drops them',
+                  all(x in exc_state['qNo'] for x in (165, 167, 168)) and not any(x in exc_state['qEx'] for x in (165, 167, 168)) and 1 in exc_state['qEx']
+                  and exc_state['dueNo'] - exc_state['dueEx'] == 3, {k: exc_state[k] for k in ('qNo', 'qEx', 'dueNo', 'dueEx')})
+            check('1B estimate: excluded ids not counted as remaining (finish estimate uses 170 active)', exc_state['est']['done'] is False and exc_state['est']['days'] > 0, exc_state['est'])
+
+            # all tab: 170 active rows by default (excluded only under 제외 filter)
             page.click('#tabAll')
             page.wait_for_selector('#view-all:not([hidden])')
-            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 169")
-            r169 = page.evaluate("""() => { const r = document.querySelector('#allList .srow[data-id="169"]'); return r ? {id: r.dataset.id, en: r.querySelector('.sen').textContent, top: r.querySelector('.srow-top').textContent} : null; }""")
-            check('1B all: #169 row rendered with 수시 복귀 badge',
-                  r169 is not None and r169['en'] == 'The design of modern cities is a challenge for urban planners.' and '수시 복귀' in r169['top'], r169)
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 170")
+            r170 = page.evaluate("""() => { const out = {}; [169, 170, 171, 172, 173].forEach(id => { const r = document.querySelector('#allList .srow[data-id="' + id + '"]'); out[id] = r ? {en: r.querySelector('.sen').textContent, top: r.querySelector('.srow-top').textContent} : null; }); return out; }""")
+            r170 = {int(k): v for k, v in r170.items()}
+            check('1B all: #170/#171 rows rendered with 2026-12-31 수시 복귀 badge',
+                  r170[170] is not None and r170[170]['en'] == 'Students are permitted to park at campus parking spaces.' and '2026-12-31 수시 복귀' in r170[170]['top']
+                  and r170[171] is not None and r170[171]['en'] == 'Plants are the living things that can grow on land or in water.' and '2026-12-31 수시 복귀' in r170[171]['top'], r170)
+            check('1B all: #172/#173 rows rendered with 12/31~1/6 정기 복귀 badge',
+                  r170[172] is not None and r170[172]['en'] == 'Government reforms have been proposed at all levels.' and '12/31~1/6 정기 복귀' in r170[172]['top']
+                  and r170[173] is not None and r170[173]['en'] == 'Your term paper should be about a current social issue.' and '12/31~1/6 정기 복귀' in r170[173]['top'], r170)
+            check('1B all: #169 keeps its 수시 복귀 badge', r170[169] is not None and '수시 복귀' in r170[169]['top'], r170[169])
+            check('1B all: default 전체 list hides excluded #165/#167/#168',
+                  all(r170.get(i) is None for i in (165, 167, 168)))
+            excl_chip = page.locator('#allFilters .fchip[data-filter="excluded"]')
+            check('1B all: 제외 filter chip present with count 3', excl_chip.count() == 1 and excl_chip.text_content().endswith('3'), excl_chip.text_content() if excl_chip.count() else None)
+            page.click('#allFilters .fchip[data-filter="excluded"]')
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 3")
+            ex_rows = page.evaluate("""() => Array.from(document.querySelectorAll('#allList .srow')).map(r => ({id: r.dataset.id, cls: r.className, top: r.querySelector('.srow-top').textContent, due: r.querySelector('.sdue').textContent, acts: r.querySelectorAll('.srow-actions button').length, gauge: r.querySelector('.ret-val').textContent, note: (r.querySelector('.excl-note') || {}).textContent || ''}))""")
+            check('1B all: 제외 filter shows #165/#167/#168 with 2026-12-31 정기 제외 badge, dimmed row, saved record visible, no action buttons',
+                  [r['id'] for r in ex_rows] == ['165', '167', '168']
+                  and all('is-excluded' in r['cls'] and '2026-12-31 정기 제외' in r['top'] and r['acts'] == 0 and '제외됨' in r['note'] and '%' in r['gauge'] for r in ex_rows), ex_rows)
+            page.click('#allList .srow[data-id="165"] .sen')
+            page.wait_for_timeout(120)
+            check('1B all: clicking excluded row does not open practice', page.is_hidden('#practiceView') and page.is_visible('#view-all'))
+            page.click('#allFilters .fchip[data-filter="all"]')
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 170")
             page.fill('#allSearch', 'modern cities')
             page.wait_for_function("document.querySelectorAll('#allList .srow').length === 1")
             check('1B all: search "modern cities" finds only #169', page.get_attribute('#allList .srow', 'data-id') == '169')
-            page.click('#allList .srow[data-id="169"] .sen')
+            page.fill('#allSearch', 'parking spaces')
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 1")
+            check('1B all: search "parking spaces" finds #170', page.get_attribute('#allList .srow', 'data-id') == '170')
+            page.fill('#allSearch', 'term paper')
+            page.wait_for_timeout(120)
+            tp_ids = page.evaluate("() => Array.from(document.querySelectorAll('#allList .srow')).map(r => r.dataset.id)")
+            check('1B all: search "term paper" finds #173 (and not excluded #168)', '173' in tp_ids and '168' not in tp_ids, tp_ids)
+            page.fill('#allSearch', 'Textile manufacturing')
+            page.wait_for_timeout(120)
+            check('1B all: excluded #165 is not searchable from 전체 list (only via 제외 filter)', page.locator('#allList .empty-list').count() == 1)
+            page.fill('#allSearch', '')
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 170")
+            page.click('#allList .srow[data-id="170"] .sen')
             page.wait_for_selector('#practiceView:not([hidden])')
-            check('1B practice: #169 opens as single practice', page.text_content('#pId') == '#169' and page.text_content('#pIndex') == '1 / 1')
+            check('1B practice: #170 opens as single practice', page.text_content('#pId') == '#170' and page.text_content('#pIndex') == '1 / 1')
             page.click('#btnPlay')
             page.wait_for_timeout(250)
-            page.fill('#answerInput', 'The design of modern cities is a challenge for urban planners.')
+            page.fill('#answerInput', 'Students are permitted to park at campus parking spaces.')
             page.press('#answerInput', 'Enter')
             page.wait_for_selector('#resultCard:not([hidden])')
             page.wait_for_timeout(80)
-            r169_res = page.evaluate("""() => { const c = document.querySelector('#resultCard'); return {resId: c.querySelector('#resId').textContent, pct: c.querySelector('.score-ring span').textContent, ko: c.querySelector('#ansKo').textContent, stage: WFDApp.getState().items['169'].stage, result: WFDApp.getState().items['169'].lastResult}; }""")
-            check('1B practice: #169 exact answer → 100%, #169 / 169, Korean shown, SRS record saved',
-                  r169_res['resId'] == '#169 / 169' and r169_res['pct'] == '100%' and len(r169_res['ko']) > 0
-                  and r169_res['stage'] == 2 and r169_res['result'] == 'easy', r169_res)
+            r170_res = page.evaluate("""() => { const c = document.querySelector('#resultCard'); return {resId: c.querySelector('#resId').textContent, pct: c.querySelector('.score-ring span').textContent, ko: c.querySelector('#ansKo').textContent, stage: WFDApp.getState().items['170'].stage, result: WFDApp.getState().items['170'].lastResult}; }""")
+            check('1B practice: #170 exact answer → 100%, #170 / 170, Korean shown, SRS record saved',
+                  r170_res['resId'] == '#170 / 170' and r170_res['pct'] == '100%' and len(r170_res['ko']) > 0
+                  and r170_res['stage'] == 2 and r170_res['result'] == 'easy', r170_res)
             page.click('#btnBackHome')
             page.wait_for_selector('#homeDashboard:not([hidden])')
             check('1B console errors == 0', len(errors) == 0, errors)
@@ -269,11 +360,11 @@ def main():
             })""")
             print('  home:', {k: home[k] for k in ('statNew', 'btn', 'est', 'avg', 'risk', 'curveSvg', 'curveLines')})
             today_disp = page.evaluate("() => WFDLogic.fmtLongKoDate(WFDLogic.kstDateKey())")
-            est_expected = page.evaluate("() => { const L = WFDLogic, st = WFDApp.getState(); return L.fmtLongKoDate(L.estimateFinish(st, L.kstDateKey(), st.settings).dateKey); }")
+            est_expected = page.evaluate("() => { const L = WFDLogic, st = WFDApp.getState(); return L.fmtLongKoDate(L.estimateFinish(st, L.kstDateKey(), st.settings, null, WFDApp.getExcluded()).dateKey); }")
             check('home: today date KST displayed', today_disp in home['date'], (today_disp, home['date']))
             check('home: fresh queue new=5', home['statNew'] == ('0' if today_info['sun'] else '5'), home['statNew'])
             check('home: start button shows today count', '오늘의 세션 시작' in home['btn'] and '문장' in home['btn'], home['btn'])
-            check('home: estimated finish date matches WFDLogic.estimateFinish (169 new, 5/day)', est_expected in home['est'], (est_expected, home['est']))
+            check('home: estimated finish date matches WFDLogic.estimateFinish (170 active new, 5/day)', est_expected in home['est'], (est_expected, home['est']))
             check('home: avg retention placeholder shows —', '—' in home['avg'], home['avg'])
             check('home: forgetting-curve chart rendered (2 line curves + target)', home['curveSvg'] == 1 and home['curveLines'] == 2 and home['target'] == 1, home)
             check('home: curve explainer mentions R(t)=e^(−t/S)', 'e^(−t/S)' in home['explain'], home['explain'])
@@ -427,7 +518,7 @@ def main():
             # --- persistence after reload ---
             page.reload()
             page.wait_for_selector('#homeDashboard')
-            page.wait_for_function("document.querySelector('#progStartText').textContent.indexOf('1 / 169') === 0")
+            page.wait_for_function("document.querySelector('#progStartText').textContent.indexOf('1 / 170') === 0")
             after_reload = page.evaluate("""() => ({
               prog: document.querySelector('#progStartText').textContent,
               statDone: document.querySelector('#statDone').textContent,
@@ -439,7 +530,7 @@ def main():
               ls: JSON.parse(localStorage.getItem('wfd168_state_v2')).items['1'].stage
             })""")
             check('persist: progress/retention survive reload (localStorage)',
-                  after_reload['prog'] == '1 / 169' and after_reload['statDone'] == '1' and after_reload['ls'] == 2 and after_reload['rec']['stage'] == 2,
+                  after_reload['prog'] == '1 / 170' and after_reload['statDone'] == '1' and after_reload['ls'] == 2 and after_reload['rec']['stage'] == 2,
                   after_reload)
             check('home: avg retention now shows a % value & curve explainer uses current avg S',
                   '%' in after_reload['avg'] and after_reload['statNew'] == '4', after_reload)
@@ -481,10 +572,10 @@ def main():
             home2 = page.evaluate("() => ({statNew: document.querySelector('#statNew').textContent, statDone: document.querySelector('#statDone').textContent, btn: document.querySelector('#btnStartSession').textContent, note: document.querySelector('#heroNote').textContent})")
             check('home: after 5 new today → 신규 0, 오늘 완료 5, CTA disabled', home2['statNew'] == '0' and home2['statDone'] == '5' and '끝' in home2['btn'] and page.is_disabled('#btnStartSession'), home2)
 
-            # --- ALL 169 tab ---
+            # --- ALL 170 tab (활성 170, 제외 3은 별도 필터) ---
             page.click('#tabAll')
             page.wait_for_selector('#view-all:not([hidden])')
-            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 169")
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 170")
             all_info = page.evaluate("""() => ({
               rows: document.querySelectorAll('#allList .srow').length,
               bars: document.querySelectorAll('#allList .ret-bar i').length,
@@ -496,21 +587,21 @@ def main():
               firstVal: document.querySelector('#allList .srow .ret-val').textContent
             })""")
             print('  all tab:', {k: all_info[k] for k in ('rows', 'bars', 'green', 'yellow', 'red')}, 'filters:', all_info['filters'])
-            check('all: 169 rows & each has a retention gauge bar', all_info['rows'] == 169 and all_info['bars'] == 169)
+            check('all: 170 active rows & each has a retention gauge bar', all_info['rows'] == 170 and all_info['bars'] == 170)
             check('all: retention gauge bars colored green for freshly reviewed items (5)', all_info['green'] == 5, all_info)
-            check('all: 10 filter chips (incl. ★ 북마크) with counts', len(all_info['filters']) == 10 and all(re.search(r'\d+$', f) for f in all_info['filters']), all_info['filters'])
+            check('all: 11 filter chips (incl. ★ 북마크, 제외) with counts', len(all_info['filters']) == 11 and any(f.startswith('제외') for f in all_info['filters']) and all(re.search(r'\d+$', f) for f in all_info['filters']), all_info['filters'])
 
             page.fill('#allSearch', 'library')
-            page.wait_for_function("document.querySelectorAll('#allList .srow').length < 169")
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length < 170")
             n_search = page.locator('#allList .srow').count()
             all_contain = page.evaluate("() => Array.from(document.querySelectorAll('#allList .srow .sen')).every(e => e.textContent.toLowerCase().includes('library'))")
-            check('all: search filters rows (library) and all matches contain it', 0 < n_search < 169 and all_contain, n_search)
+            check('all: search filters rows (library) and all matches contain it', 0 < n_search < 170 and all_contain, n_search)
             page.fill('#allSearch', '도서관')
             page.wait_for_function("document.querySelectorAll('#allList .srow').length > 0")
             n_ko = page.locator('#allList .srow').count()
-            check('all: Korean search works (도서관)', 0 < n_ko < 169, n_ko)
+            check('all: Korean search works (도서관)', 0 < n_ko < 170, n_ko)
             page.fill('#allSearch', '')
-            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 169")
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 170")
 
             # filter: vuln
             page.click('#allFilters .fchip[data-filter="vuln"]')
@@ -521,7 +612,7 @@ def main():
             page.wait_for_selector('#allList .empty-list')
             check('all: 졸업 filter empty state message', '조건에 맞는' in page.text_content('#allList .empty-list'))
             page.click('#allFilters .fchip[data-filter="all"]')
-            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 169")
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 170")
 
             # sort: risk (R lowest first)
             page.select_option('#allSort', 'risk')
@@ -621,14 +712,14 @@ def main():
             attach_errors(page2, errors2)
             page2.goto(BASE + '?sync=' + sync_code)
             try:
-                page2.wait_for_function("document.querySelector('#progStartText').textContent.indexOf('4 / 169') === 0", timeout=15000)
+                page2.wait_for_function("document.querySelector('#progStartText').textContent.indexOf('4 / 170') === 0", timeout=15000)
             except Exception:
                 print('  DEBUG page2 errors:', errors2)
                 print('  DEBUG page2 state:', page2.evaluate("() => ({prog: document.querySelector('#progStartText').textContent, keys: Object.keys(WFDApp.getState().items).length, stages: Object.fromEntries(Object.entries(WFDApp.getState().items).map(([k,v]) => [k, v.stage])), syncCode: localStorage.getItem('wfd168_sync_code'), chip: document.querySelector('#headerSyncChip').dataset.state, msg: document.querySelector('#syncMsg').textContent, ls: localStorage.getItem('wfd168_state_v2').slice(0, 200)})"))
                 raise
             pulled = page2.evaluate("() => ({prog: document.querySelector('#progStartText').textContent, rec: WFDApp.getState().items['1'], chip: document.querySelector('#headerSyncChip').dataset.state, url: location.href})")
-            check('sync: second device with ?sync= pulls merged state (progress 4/169, item#1 stage 2, connected)',
-                  pulled['prog'] == '4 / 169' and pulled['rec']['stage'] == 2 and pulled['chip'] == 'ok' and ('sync=' + sync_code) in pulled['url'], pulled)
+            check('sync: second device with ?sync= pulls merged state (progress 4/170, item#1 stage 2, connected)',
+                  pulled['prog'] == '4 / 170' and pulled['rec']['stage'] == 2 and pulled['chip'] == 'ok' and ('sync=' + sync_code) in pulled['url'], pulled)
             check('sync: console errors == 0 on second device', len(errors2) == 0, errors2)
             ctx2.close()
 
@@ -641,7 +732,7 @@ def main():
             tmp_path = os.path.join(DOWNLOAD_DIR, '_test_exported.json')
             dl_obj.save_as(tmp_path)
             exported = json.load(open(tmp_path, encoding='utf-8'))
-            check('backup: JSON export downloads wfd168-backup-*.json with 169-id item map & settings',
+            check('backup: JSON export downloads wfd168-backup-*.json with 173-id item map & settings',
                   fname.startswith('wfd168-backup-') and fname.endswith('.json') and exported.get('app') == 'wfd168' and exported['items']['1']['stage'] == 2, fname)
             now_ms = int(time.time() * 1000) + 500000
             exported['items']['50'] = {'stage': 2, 'stability': 10.35, 'ease': 2.3, 'reps': 2, 'wrongCount': 0, 'lastReviewedAt': now_ms, 'nextDue': today_info['p3'], 'interval': 2, 'firstAt': now_ms, 'lastAt': now_ms, 'lastResult': 'good', 'updatedAt': now_ms}
@@ -657,7 +748,7 @@ def main():
             page.click('#btnReset')
             page.wait_for_function("document.querySelector('#resetMsg').textContent.indexOf('초기화했어요') >= 0")
             rst = page.evaluate("() => ({s1: WFDApp.getState().items['1'].stage, s50: WFDApp.getState().items['50'].stage, set: WFDApp.getState().settings.targetRetention, prog: document.querySelector('#progStartText').textContent})")
-            check('reset: second click wipes all progress (stage 0) while settings & sync code stay', rst['s1'] == 0 and rst['s50'] == 0 and rst['set'] == 0.8 and rst['prog'] == '0 / 169', rst)
+            check('reset: second click wipes all progress (stage 0) while settings & sync code stay', rst['s1'] == 0 and rst['s50'] == 0 and rst['set'] == 0.8 and rst['prog'] == '0 / 170', rst)
             page.wait_for_timeout(1200)  # let reset push to server
             remote_after = fb_get(sync_code)
             remote_after_items = items_dict(remote_after.get('items'))
@@ -721,7 +812,7 @@ def main():
                 overflow: document.documentElement.scrollWidth - window.innerWidth
               };
             }""")
-            check('v2 result: shows #001 / 169 + ★ 북마크됨 + 정답/해석', r0['resId'] == '#001 / 169' and r0['bm'] == '★ 북마크됨' and r0['sent'] == S1 and r0['ko'] == S1_KO, r0)
+            check('v2 result: shows #001 / 170 + ★ 북마크됨 + 정답/해석', r0['resId'] == '#001 / 170' and r0['bm'] == '★ 북마크됨' and r0['sent'] == S1 and r0['ko'] == S1_KO, r0)
             check('v2 copy: panel auto-opens on a wrong answer (<100%) with 2회 badge', r0['pct'] == '40%' and r0['copyHidden'] is False and r0['badge'] == '암기 완료까지 2회 남음' and '따라 치기 닫기' in r0['toggleTxt'], r0)
             check('v2 result: 쉐도잉 / 끊어 읽기 / 다시 도전 controls present, no overflow', r0['shadowTxt'] == '🔁 쉐도잉' and '다시 도전' in r0['redoTxt'] and r0['chunkChecked'] is False and r0['overflow'] <= 1, r0)
 
@@ -804,9 +895,9 @@ def main():
             page.wait_for_timeout(60)
             r2 = page.evaluate("""() => ({on: WFDApp.isChunkOn(), checked: document.querySelector('#chunkToggle').checked, txt: document.querySelector('#ansSentence').textContent, expect: WFDLogic.chunkSentenceText(WFD_DATA[1].en), copyHidden: document.querySelector('#copyPanel').hidden, resId: document.querySelector('#resId').textContent, bm: document.querySelector('#btnBookmarkRes').textContent})""")
             check('v2 carry-over: next sentence keeps 끊어 읽기 ON (chunked) + copy auto-opens; bookmark shows + 북마크',
-                  r2['on'] is True and r2['checked'] is True and r2['txt'] == r2['expect'] and ' / ' in r2['txt'] and r2['copyHidden'] is False and r2['resId'] == '#002 / 169' and r2['bm'] == '+ 북마크', r2)
+                  r2['on'] is True and r2['checked'] is True and r2['txt'] == r2['expect'] and ' / ' in r2['txt'] and r2['copyHidden'] is False and r2['resId'] == '#002 / 170' and r2['bm'] == '+ 북마크', r2)
 
-            # bookmark from result → all-169 ★ 북마크 filter
+            # bookmark from result → all-170 ★ 북마크 filter
             page.click('#btnBookmarkRes')
             bm2 = page.evaluate("() => ({on: WFDApp.getState().items['2'].bookmarked, btn: document.querySelector('#btnBookmarkRes').textContent})")
             check('v2 bookmark: result-screen + 북마크 toggles to ★ 북마크됨 (state.items[2])', bm2['on'] is True and bm2['btn'] == '★ 북마크됨', bm2)
@@ -821,13 +912,13 @@ def main():
             home_bm = page.text_content('#homeBookmarkCount')
             check('v2 home: bookmark count reflects 2 bookmarked sentences', home_bm == '★ 북마크 2문장', home_bm)
 
-            # all 169 tab: filter chip + per-row star buttons
+            # all 170 tab: filter chip + per-row star buttons
             page.click('#tabAll')
             page.wait_for_selector('#view-all:not([hidden])')
-            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 169")
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 170")
             flt = page.evaluate("() => ({chips: Array.from(document.querySelectorAll('#allFilters .fchip')).map(b => b.textContent), stars: document.querySelectorAll('#allList .srow .bm-star').length, onStars: document.querySelectorAll('#allList .srow .bm-star.is-on').length})")
-            check('v2 all: 10 filter chips incl. ★ 북마크 + star toggle on every row (2 active)',
-                  len(flt['chips']) == 10 and any('북마크' in c for c in flt['chips']) and flt['stars'] == 169 and flt['onStars'] == 2, flt)
+            check('v2 all: 11 filter chips incl. ★ 북마크 + star toggle on every active row (2 active)',
+                  len(flt['chips']) == 11 and any('북마크' in c for c in flt['chips']) and flt['stars'] == 170 and flt['onStars'] == 2, flt)
             page.click('#allFilters .fchip[data-filter="bookmark"]')
             page.wait_for_function("document.querySelectorAll('#allList .srow').length === 2")
             bmrow = page.evaluate("() => Array.from(document.querySelectorAll('#allList .srow')).map(r => r.dataset.id)")
@@ -837,11 +928,11 @@ def main():
             bm3 = page.evaluate("() => ({ids: Array.from(document.querySelectorAll('#allList .srow')).map(r => r.dataset.id), on1: WFDApp.getState().items['1'].bookmarked, count: document.querySelector('#homeBookmarkCount').textContent})")
             check('v2 all: one-click star removes #001 from ★ 북마크 filter (state false, count 1)', bm3['ids'] == ['2'] and bm3['on1'] is False and bm3['count'] == '★ 북마크 1문장', bm3)
             page.click('#allFilters .fchip[data-filter="all"]')
-            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 169")
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 170")
             page.click('#allList .srow[data-id="10"] button[data-act="bookmark"]')
             page.wait_for_timeout(80)
             bm4 = page.evaluate("() => ({on10: WFDApp.getState().items['10'].bookmarked, starred: document.querySelector('#allList .srow[data-id=\"10\"] .bm-star').classList.contains('is-on'), stayed: document.querySelectorAll('#allList .srow').length})")
-            check('v2 all: one-click star adds #010 bookmark without leaving 전체 list', bm4['on10'] is True and bm4['starred'] is True and bm4['stayed'] == 169, bm4)
+            check('v2 all: one-click star adds #010 bookmark without leaving 전체 list', bm4['on10'] is True and bm4['starred'] is True and bm4['stayed'] == 170, bm4)
 
             # persistence after reload
             page.reload()
@@ -859,7 +950,8 @@ def main():
             print('\n=== 3. SCREENSHOTS (seeded state) ===')
             SEED_JS = r"""() => {
               const L = window.WFDLogic;
-              const st = L.emptyState(169);
+              const st = L.emptyState(173);
+              const EX = {165: true, 167: true, 168: true};
               st.settings = L.mergeSettings({newPerDay: 5, targetRetention: 0.8, sundayCleanup: true, ttsSpeed: 1.0, ttsAccent: 'US', theme: 'light'});
               const DAY = 86400000, now = Date.now();
               const todayKey0 = L.kstDateKey(now);
@@ -871,7 +963,7 @@ def main():
               for (let d = 0; d < 18; d++) {
                 const ms = start + d * DAY;
                 const today = L.kstDateKey(ms);
-                const q = L.buildQueue(st, today, ms, st.settings);
+                const q = L.buildQueue(st, today, ms, st.settings, EX);
                 q.ids.slice(0, 12).forEach(id => {
                   const o = outcomes[(k++) % outcomes.length];
                   st.items[id] = L.applyOutcome(L.recFor(st, id), o, {nowMs: ms, targetRetention: st.settings.targetRetention, todayKey: today});
@@ -880,7 +972,7 @@ def main():
               // today: review 2 new sentences an hour ago (so 오늘 완료 shows 2) while leaving due reviews for the session
               {
                 const todayKey = L.kstDateKey(now);
-                const qNow = L.buildQueue(st, todayKey, now - 3600000, st.settings);
+                const qNow = L.buildQueue(st, todayKey, now - 3600000, st.settings, EX);
                 qNow.ids.slice(-2).forEach(id => {
                   st.items[id] = L.applyOutcome(L.recFor(st, id), 'good', {nowMs: now - 3600000, targetRetention: st.settings.targetRetention, todayKey: todayKey});
                 });
@@ -900,7 +992,7 @@ def main():
             page.wait_for_selector('#homeDashboard')
             seeded_n = page.evaluate(SEED_JS)
             page.reload()
-            page.wait_for_function("document.querySelector('#progStartText').textContent.indexOf('/ 169') > 0 && document.querySelector('#progStartText').textContent.indexOf('0 / 169') < 0")
+            page.wait_for_function("document.querySelector('#progStartText').textContent.indexOf('/ 170') > 0 && document.querySelector('#progStartText').textContent.indexOf('0 / 170') < 0")
             seed_summary = page.evaluate("""() => ({
               prog: document.querySelector('#progStartText').textContent,
               grad: document.querySelector('#progGradText').textContent,
@@ -1075,12 +1167,17 @@ def main():
             page.screenshot(path=os.path.join(DOWNLOAD_DIR, 'wfd-168-mobile-result-v2.png'), full_page=True)
             page.click('label.chunk-toggle')
 
-            # mobile tabs: all 169, settings render without overflow
+            # mobile tabs: all 170 (+ 제외 3 filter), settings render without overflow
             page.click('#btnBackHome')
             page.click('#tabAll')
-            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 169")
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 170")
             m_all = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
-            check('mobile: all-169 tab no horizontal overflow', m_all <= 1, m_all)
+            check('mobile: all-170 tab no horizontal overflow', m_all <= 1, m_all)
+            page.click('#allFilters .fchip[data-filter="excluded"]')
+            page.wait_for_function("document.querySelectorAll('#allList .srow').length === 3")
+            m_ex = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
+            check('mobile: 제외 3 rows (excluded badge/note) no horizontal overflow', m_ex <= 1, m_ex)
+            page.screenshot(path=os.path.join(DOWNLOAD_DIR, 'wfd-170-mobile-excluded.png'), full_page=True)
             page.click('#tabSettings')
             page.wait_for_selector('#view-settings:not([hidden])')
             m_set = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")

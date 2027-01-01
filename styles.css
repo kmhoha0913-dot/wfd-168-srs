@@ -1,4 +1,4 @@
-/* WFD 168 SRS — styles (하루 영어 팔레트 계열: forest + lime, light/dark) */
+/* WFD 170 SRS — styles (하루 영어 팔레트 계열: forest + lime, light/dark) */
 :root{
   --font-sans: Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -432,7 +432,7 @@ h2, h3{ letter-spacing: -.01em; }
 .done-card p{ margin: 0 0 14px; color: var(--muted); font-size: 13.5px; }
 .done-card .btn{ min-width: 160px; }
 
-/* ---------- all 168 ---------- */
+/* ---------- all 170 (+제외 3 보관) ---------- */
 .all-toolbar{ padding: 14px; position: sticky; top: 100px; z-index: 10; }
 .all-toolbar + .card{ margin-top: 10px; }
 .search-row{ display: flex; gap: 8px; }
@@ -469,6 +469,13 @@ h2, h3{ letter-spacing: -.01em; }
 .spill.st-risk{ background: var(--bad-bg); color: var(--bad-ink); border-color: transparent; }
 .spill.st-grad{ background: var(--lime); color: var(--forest); border-color: transparent; }
 :root[data-theme="dark"] .spill.st-grad{ background: #3A5A25; color: #E7F8C6; }
+.spill.st-excl{ background: var(--warn-bg); color: var(--warn-ink); border-color: transparent; }
+.srow.is-excluded{ cursor: default; background: repeating-linear-gradient(135deg, transparent, transparent 9px, rgba(14,58,35,.025) 9px, rgba(14,58,35,.025) 18px); }
+.srow.is-excluded:hover{ background: repeating-linear-gradient(135deg, transparent, transparent 9px, rgba(14,58,35,.045) 9px, rgba(14,58,35,.045) 18px); }
+.srow.is-excluded .sen, .srow.is-excluded .sko{ opacity: .78; }
+.excl-note{ font-size: 11px; font-weight: 700; color: var(--warn-ink); text-align: center; line-height: 1.35; white-space: nowrap; }
+.fchip.is-inactive{ border-style: dashed; color: var(--warn-ink); }
+.fchip.is-inactive.is-on{ background: var(--warn-ink); border-color: var(--warn-ink); color: #fff; }
 .sdue{ font-size: 11px; color: var(--muted); font-weight: 600; }
 .sen{ margin: 0; font-size: 14.5px; font-weight: 650; line-height: 1.45; }
 .sko{ margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
